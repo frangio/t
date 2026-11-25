@@ -1,12 +1,11 @@
 /*
  * Memory layout of t.elf.
  *
- * xt's text and data go exactly where SunOS loaded them; xt.ld, generated
- * from the file, gives their address and size. The runtime follows, and
- * the heap (sbrk) starts after the runtime, as it did on SunOS.
+ * xt's text and data (section .xt, from the xt.S that tools/aout.py
+ * generates) go at 0x2000, where SunOS loads every SPARC ZMAGIC file. The
+ * runtime follows, and the heap (sbrk) starts after the runtime, as it did
+ * on SunOS.
  */
-INCLUDE xt.ld
-
 ENTRY(_start)
 
 PHDRS
@@ -18,11 +17,8 @@ PHDRS
 
 SECTIONS
 {
-	. = XT_IMAGE_ADDR;
-	xt_image = .;
-	.xt : { KEEP(*(.xt)) } :xt
-	ASSERT(SIZEOF(.xt) == XT_IMAGE_SIZE, "xt.bin and xt.ld disagree")
-	.xt.bss (NOLOAD) : { . += XT_BSS_SIZE; } :xt
+	.xt 0x2000 : { KEEP(*(.xt)) } :xt
+	.xt.bss (NOLOAD) : { KEEP(*(.xt.bss)) } :xt
 
 	. = ALIGN(0x1000);
 	.text : { *(.text .text.*) } :text

@@ -22,7 +22,7 @@
 
       checks.${system}.repl = packages.t.tests.repl;
 
-      # The environment nix/t-elf.nix builds in, for `make -C runtime`.
+      # The environment nix/t-elf.nix builds in, for `make` and `make check`.
       devShells.${system}.default = packages.t-elf.overrideAttrs (old: {
         nativeBuildInputs = old.nativeBuildInputs or [ ] ++ [ pkgs.qemu-user ];
       });

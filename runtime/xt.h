@@ -1,7 +1,7 @@
 /*
  * The T executable in memory. t.ld places xt's text and data where SunOS
- * loaded them; xt.ld, generated from the file by tools/aout.py, supplies
- * the addresses of the symbols below.
+ * loaded them; xt.S, generated from the file by tools/aout.py, defines the
+ * symbols below.
  */
 #ifndef XT_H
 #define XT_H

@@ -7,8 +7,7 @@ let
 
   packages = {
     t3-1-dist = t3-1.dist;
-    xt = callPackage ./xt.nix { t3-1-files = t3-1.files; };
-    t-elf = sparc.callPackage ./t-elf.nix { inherit (packages) xt; };
+    t-elf = sparc.callPackage ./t-elf.nix { sparc-tar = t3-1.files."sparc.tar.Z"; };
     t = callPackage ./t.nix { };
   };
 in

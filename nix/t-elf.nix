@@ -3,19 +3,22 @@
 {
   lib,
   stdenv,
-  xt,
+  python3,
+  sparc-tar,
 }:
 stdenv.mkDerivation {
   pname = "t-elf";
   version = "3.1";
 
   src = lib.fileset.toSource {
-    root = ../runtime;
-    fileset = lib.fileset.difference ../runtime (lib.fileset.maybeMissing ../runtime/build);
+    root = ../.;
+    fileset = lib.fileset.unions [ ../Makefile ../runtime ../tools ];
   };
 
+  nativeBuildInputs = [ python3 ];
+
   env = {
-    XT = xt;
+    SPARC_TAR = sparc-tar;
     # The clang wrapper adds -rtlib=compiler-rt to compile-only commands too.
     NIX_CFLAGS_COMPILE = "-Wno-unused-command-line-argument";
   };

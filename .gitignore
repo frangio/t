@@ -1,6 +1,2 @@
-# VM disks, CD images, and Sun firmware/OS files: large and not redistributable.
-/vm/work/
-/vm/sunos/work/
-
-/runtime/build/
+/build/
 /result
