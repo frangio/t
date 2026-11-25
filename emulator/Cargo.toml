@@ -1,0 +1,10 @@
+[package]
+name = "emulator"
+version = "0.1.0"
+edition = "2024"
+description = "A SPARC v8 Linux user-mode emulator that runs T"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
