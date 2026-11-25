@@ -1,10 +1,5 @@
 # T 3.1: the SPARC executable (xt) linked with the runtime in runtime/,
 # run under QEMU's SPARC user mode emulator.
-#
-#   $out/lib/t/t.elf   xt and the runtime as one 32-bit SPARC Linux program
-#   $out/bin/t         runs t.elf with qemu-sparc, passing its arguments on
-#
-# passthru.tests.repl checks that the REPL evaluates, compiles and loads.
 {
   lib,
   stdenvNoCC,

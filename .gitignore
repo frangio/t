@@ -2,8 +2,5 @@
 /vm/work/
 /vm/sunos/work/
 
-# Local `make -C runtime` output.
 /runtime/build/
-
-# nix build output.
 /result

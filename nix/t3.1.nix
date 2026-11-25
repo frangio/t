@@ -1,8 +1,4 @@
-# The T 3.1 distribution from MIT's archive of the Yale T project, one
-# fixed-output download per file.
-#
-#   files.<name>  one file of the distribution
-#   dist          all of them in one directory
+# The T 3.1 distribution from MIT's archive of the Yale T project.
 { fetchurl, linkFarm }:
 let
   url = "https://groups.csail.mit.edu/mac/ftpdir/t3.1";

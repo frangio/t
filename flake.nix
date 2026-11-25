@@ -22,7 +22,6 @@
 
       checks.${system}.repl = packages.t.tests.repl;
 
-      # `make -C runtime` works in this shell; see runtime/Makefile.
       devShells.${system}.default = pkgs.mkShellNoCC {
         packages = [
           packages.sparc-toolchain

@@ -1,8 +1,5 @@
 # compiler-rt's builtins for 32-bit SPARC: the helper routines clang emits
-# calls to, such as 64-bit division. Built with compiler-rt's own CMake
-# project, from the same LLVM release as the compiler.
-#
-# Installed as $out/lib/libclang_rt.builtins-sparc.a.
+# calls to, such as 64-bit division.
 {
   stdenv,
   cmake,

@@ -1,7 +1,4 @@
-# A C toolchain for freestanding 32-bit SPARC v8 code, as sparc-elf-* tools:
-#
-#   sparc-elf-cc       clang from the binary cache, targeting SPARC v8
-#   sparc-elf-ld etc.  GNU binutils built for sparc-none-elf
+# A C toolchain for freestanding 32-bit SPARC v8 code, as sparc-elf-* tools.
 #
 # clang is used because it is a cross compiler out of the box; a SPARC gcc
 # would have to be built from source. LLVM's linker has no 32-bit SPARC

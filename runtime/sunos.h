@@ -35,7 +35,6 @@ int sunos_stat(const char *path, void *buf);
 int sunos_ioctl(int fd, unsigned long request, void *arg);
 char *sunos_getwd(char *buf);
 
-/* Signals and interval timers. */
 struct sunos_sigvec;
 struct sunos_itimerval;
 int sunos_sigvec(int sig, const struct sunos_sigvec *nsv, struct sunos_sigvec *osv);
@@ -45,7 +44,6 @@ int sunos_getitimer(int which, struct sunos_itimerval *value);
 int sunos_setitimer(int which, const struct sunos_itimerval *value,
 		    struct sunos_itimerval *ovalue);
 
-/* Users. */
 struct sunos_passwd;
 char *sunos_getlogin(void);
 struct sunos_passwd *sunos_getpwnam(const char *name);
