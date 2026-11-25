@@ -30,8 +30,6 @@ enum {
 /* The errno values used here (Linux/SPARC shares SunOS's numbering). */
 enum {
 	LINUX_ENOMEM = 12,
-	LINUX_EINVAL = 22,
-	LINUX_ENOSYS = 90,
 };
 
 /* From arch/sparc/include/uapi/asm/signal.h. */

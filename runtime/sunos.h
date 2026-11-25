@@ -12,6 +12,7 @@
 
 /* errno, which xt reads as a plain global (Linux/SPARC uses SunOS numbers). */
 extern int sunos_errno;
+enum { SUNOS_EINVAL = 22, SUNOS_ENOSYS = 90 };
 extern const char *const sunos_sys_errlist[];
 
 /* <ctype.h>: the classification table xt's isalpha() and friends index. */

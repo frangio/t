@@ -32,7 +32,7 @@ struct linux_sigaction {
 int sunos_sigvec(int sig, const struct sunos_sigvec *nsv, struct sunos_sigvec *osv)
 {
 	if (sig <= 0 || sig >= SUNOS_NSIG) {
-		sunos_errno = LINUX_EINVAL;
+		sunos_errno = SUNOS_EINVAL;
 		return -1;
 	}
 	if (nsv != NULL) {
