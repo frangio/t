@@ -181,6 +181,26 @@ impl Host for Native {
         }
     }
 
+    fn readable(&mut self, fd: u32) -> Result<u32, Errno> {
+        let host_fd = match self.fd(fd)? {
+            Fd::File(f) => {
+                let (len, pos) = (
+                    f.metadata().map_err(errno)?.len(),
+                    f.stream_position().map_err(errno)?,
+                );
+                return Ok(len.saturating_sub(pos) as u32);
+            }
+            Fd::Stdin => 0,
+            Fd::Stdout => 1,
+            Fd::Stderr => 2,
+        };
+        let mut n: libc::c_int = 0;
+        match unsafe { libc::ioctl(host_fd, libc::FIONREAD, &mut n) } {
+            -1 => Err(errno(io::Error::last_os_error())),
+            _ => Ok(n as u32),
+        }
+    }
+
     fn getpid(&mut self) -> u32 {
         std::process::id()
     }

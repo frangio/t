@@ -33,6 +33,9 @@ pub mod errno {
 }
 use errno::*;
 
+/// Linux/SPARC's FIONREAD, _IOR('f', 127, int).
+const FIONREAD: u32 = 0x4004_667f;
+
 /// The fields of Linux/SPARC's struct stat, which is also SunOS's.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stat {
@@ -69,6 +72,8 @@ pub trait Host {
     fn getcwd(&mut self) -> Result<Vec<u8>, Errno>;
     fn stat(&mut self, path: &[u8]) -> Result<Stat, Errno>;
     fn fsync(&mut self, fd: u32) -> Result<(), Errno>;
+    /// The number of bytes a read of fd would return now, for ioctl FIONREAD.
+    fn readable(&mut self, fd: u32) -> Result<u32, Errno>;
     fn getpid(&mut self) -> u32;
     /// Microseconds since some fixed time, for the interval timers.
     fn clock(&mut self) -> u64;
@@ -142,8 +147,12 @@ impl Machine {
             38 => path(a)
                 .and_then(|p| host.stat(&p))
                 .and_then(|st| Ok(self.write_stat(b, &st).map(|()| 0)?)),
-            54 => Err(ENOTTY), // ioctl: no file is a terminal
-            74 => Ok(0),       // mprotect: memory is not protected
+            // ioctl: T only asks FIONREAD, for char-ready?.
+            54 if b == FIONREAD => host
+                .readable(a)
+                .and_then(|n| Ok(self.mem.write_u32(c, n).map(|()| 0)?)),
+            54 => Err(ENOTTY),
+            74 => Ok(0), // mprotect: memory is not protected
             83 => self.setitimer(host, a, b, c),
             86 => self.getitimer(host, a, b),
             95 => host.fsync(a).map(|()| 0),

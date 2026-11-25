@@ -284,6 +284,17 @@ impl Host for Browser {
         get(&mut self.fds, fd).map(|_| ())
     }
 
+    fn readable(&mut self, fd: u32) -> Result<u32, Errno> {
+        let n = match get(&mut self.fds, fd)? {
+            Fd::Terminal => self.input.len(),
+            Fd::File(f) => self
+                .files
+                .get(&f.path)
+                .map_or(0, |file| file.data.len().saturating_sub(f.pos)),
+        };
+        Ok(n as u32)
+    }
+
     fn getpid(&mut self) -> u32 {
         1
     }
