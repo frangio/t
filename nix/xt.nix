@@ -1,7 +1,6 @@
-# The SPARC T executable from the distribution, taken apart for linking:
+# The SPARC T executable from the distribution, prepared for linking:
 #
 #   $out/xt        the original SunOS a.out file, unchanged
-#   $out/xt.info   its layout, imports and relocations
 #   $out/xt.bin    the bytes SunOS loaded into memory (text and data)
 #   $out/xt.ld     linker script symbols: load address, size, entry points
 {
@@ -16,6 +15,5 @@ runCommand "t3.1-sparc-xt"
   ''
     mkdir $out
     gzip -dc ${t3-1-files."sparc.tar.Z"} | tar -xOf - sparc/xt > $out/xt
-    python3 -I ${../tools/aout.py} info $out/xt > $out/xt.info
-    python3 -I ${../tools/aout.py} image $out/xt $out/xt.bin $out/xt.ld
+    python3 -I ${../tools/aout.py} $out/xt $out/xt.bin $out/xt.ld
   ''
