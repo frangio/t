@@ -1,19 +1,37 @@
-//! T in a web page. The page gives the program its terminal input a line at
-//! a time, shows its output, and keeps its files: they live here in memory,
-//! where the synchronous system calls reach them, and the page saves the
-//! ones that change.
+//! T in a web page. The page feeds raw terminal bytes into the cooked [`Tty`],
+//! displays its output, and persists files that change in browser storage while
+//! they live here in memory for synchronous system calls.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+mod tty;
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use emulator::{Errno, Host, Machine, OpenFlags, SIGINT, SignalSet, Stat, Stop, errno::*};
+use tty::Tty;
 use wasm_bindgen::prelude::*;
 
 const HOME: &str = "/home/t";
+const BIN_PATH: &str = "/bin/t";
+const TFIX_PATH: &str = "/tsystem/tfix13.t";
 
+#[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(js_namespace = performance)]
     fn now() -> f64;
+}
+
+#[cfg(target_arch = "wasm32")]
+fn clock_micros() -> u64 {
+    (now() * 1000.0) as u64
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn clock_micros() -> u64 {
+    use std::sync::OnceLock;
+    use std::time::Instant;
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_micros() as u64
 }
 
 struct File {
@@ -38,13 +56,9 @@ struct Browser {
     files: BTreeMap<String, File>,
     fds: Vec<Option<Fd>>,
     cwd: String,
-    /// Terminal input, as the page submitted it: each record is a line
-    /// that Enter ended, or what Ctrl-D sent, which is empty, for end of
-    /// file, on an empty line. A read takes from the first record only.
-    input: VecDeque<Vec<u8>>,
-    output: Vec<u8>,
-    interrupted: bool,
-    /// Files written, created or removed since the page last asked.
+    tty: Tty,
+    /// Files written, created or removed since the page last asked (excluding
+    /// system startup files).
     changed: BTreeSet<String>,
     /// Counts modifications, for inode numbers and modification times that
     /// order files as T expects.
@@ -69,10 +83,13 @@ impl Browser {
         Ok(format!("/{}", parts.join("/")))
     }
 
-    /// Directories exist only as the home directory and the files' parents.
+    /// Directories exist as the home directory, the current working directory,
+    /// and the files' parents.
     fn is_dir(&self, path: &str) -> bool {
         let prefix = format!("{}/", path.trim_end_matches('/'));
-        format!("{HOME}/").starts_with(&prefix) || self.files.keys().any(|k| k.starts_with(&prefix))
+        format!("{HOME}/").starts_with(&prefix)
+            || format!("{}/", self.cwd.trim_end_matches('/')).starts_with(&prefix)
+            || self.files.keys().any(|k| k.starts_with(&prefix))
     }
 
     fn tick(&mut self) -> u32 {
@@ -92,9 +109,19 @@ impl Browser {
         );
     }
 
+    fn is_system_path(path: &str) -> bool {
+        matches!(path, BIN_PATH | TFIX_PATH)
+    }
+
+    fn note_changed(&mut self, path: &str) {
+        if !Self::is_system_path(path) {
+            self.changed.insert(path.to_string());
+        }
+    }
+
     fn file_mut(&mut self, path: &str) -> Result<&mut File, Errno> {
         let mtime = self.tick();
-        self.changed.insert(path.to_string());
+        self.note_changed(path);
         let file = self.files.get_mut(path).ok_or(EBADF)?;
         file.mtime = mtime;
         Ok(file)
@@ -112,22 +139,7 @@ impl Host for Browser {
         let file = match get(&mut self.fds, fd)? {
             Fd::File(f) if f.flags.read => f,
             Fd::File(_) => return Err(EBADF),
-            // Reading nothing leaves an end of file for the next read.
-            Fd::Terminal if buf.is_empty() => return Ok(Some(0)),
-            // A terminal read gives at most one record, and what it leaves
-            // of it stays first.
-            Fd::Terminal => {
-                let Some(record) = self.input.front_mut() else {
-                    return Ok(None);
-                };
-                let n = record.len().min(buf.len());
-                buf[..n].copy_from_slice(&record[..n]);
-                record.drain(..n);
-                if record.is_empty() {
-                    self.input.pop_front();
-                }
-                return Ok(Some(n));
-            }
+            Fd::Terminal => return Ok(self.tty.read(buf)),
         };
         let data = self.files.get(&file.path).map_or(&[][..], |f| &f.data);
         let n = buf.len().min(data.len().saturating_sub(file.pos));
@@ -141,7 +153,7 @@ impl Host for Browser {
             Fd::File(f) if f.flags.write => f,
             Fd::File(_) => return Err(EBADF),
             Fd::Terminal => {
-                self.output.extend_from_slice(bytes);
+                self.tty.write(bytes);
                 return Ok(bytes.len());
             }
         };
@@ -171,7 +183,7 @@ impl Host for Browser {
                 return Err(ENOENT);
             }
             self.add(path.clone(), Vec::new());
-            self.changed.insert(path.clone());
+            self.note_changed(&path);
         } else if flags.exclusive {
             return Err(EEXIST);
         } else if flags.truncate {
@@ -207,14 +219,14 @@ impl Host for Browser {
         }
         let data = self.files.get(&from).ok_or(ENOENT)?.data.clone();
         self.add(to.clone(), data);
-        self.changed.insert(to);
+        self.note_changed(&to);
         Ok(())
     }
 
     fn unlink(&mut self, p: &[u8]) -> Result<(), Errno> {
         let path = self.resolve(p)?;
         self.files.remove(&path).ok_or(ENOENT)?;
-        self.changed.insert(path);
+        self.note_changed(&path);
         Ok(())
     }
 
@@ -271,7 +283,7 @@ impl Host for Browser {
 
     fn readable(&mut self, fd: u32) -> Result<u32, Errno> {
         let n = match get(&mut self.fds, fd)? {
-            Fd::Terminal => self.input.iter().map(Vec::len).sum(),
+            Fd::Terminal => self.tty.readable(),
             Fd::File(f) => self
                 .files
                 .get(&f.path)
@@ -281,11 +293,11 @@ impl Host for Browser {
     }
 
     fn clock(&mut self) -> u64 {
-        (now() * 1000.0) as u64
+        clock_micros()
     }
 
     fn signals(&mut self) -> SignalSet {
-        if std::mem::take(&mut self.interrupted) {
+        if self.tty.take_interrupted() {
             SignalSet::of(SIGINT)
         } else {
             SignalSet::EMPTY
@@ -303,24 +315,24 @@ pub struct Session {
 #[wasm_bindgen]
 impl Session {
     /// Starts the executable image as /bin/t, in an empty home directory,
-    /// with TSYSTEM set to /tsystem, where tfix13.t should be added.
+    /// with TSYSTEM set to /tsystem and tfix13.t installed there.
     #[wasm_bindgen(constructor)]
-    pub fn new(image: Vec<u8>) -> Result<Session, JsError> {
+    pub fn new(image: Vec<u8>, tfix: Vec<u8>) -> Result<Session, JsError> {
         let envp: &[&[u8]] = &[b"HOME=/home/t", b"TSYSTEM=/tsystem"];
-        let machine = Machine::new(&image, &[b"/bin/t"], envp).map_err(|e| JsError::new(&e))?;
+        let machine = Machine::new(&image, &[BIN_PATH.as_bytes()], envp)
+            .map_err(|e| JsError::new(&e))?;
         let mut host = Browser {
             files: BTreeMap::new(),
             fds: vec![Some(Fd::Terminal), Some(Fd::Terminal), Some(Fd::Terminal)],
             cwd: HOME.to_string(),
-            input: VecDeque::new(),
-            output: Vec::new(),
-            interrupted: false,
+            tty: Tty::default(),
             changed: BTreeSet::new(),
             clock: 0,
         };
         // T only looks for its own executable, so that it need not complain
         // it cannot find its full path name.
-        host.add("/bin/t".into(), Vec::new());
+        host.add(BIN_PATH.into(), Vec::new());
+        host.add(TFIX_PATH.into(), tfix);
         Ok(Session { machine, host })
     }
 
@@ -336,28 +348,15 @@ impl Session {
         }
     }
 
-    /// Gives T a line of terminal input, or what Ctrl-D sends of a line,
-    /// which T's reads take apart from the input before and after it.
+    /// Feeds raw bytes from the terminal widget through the cooked line
+    /// discipline.
     pub fn input(&mut self, bytes: &[u8]) {
-        if !bytes.is_empty() {
-            self.host.input.push_back(bytes.to_vec());
-        }
+        self.host.tty.input(bytes);
     }
 
-    /// Makes T's terminal read return 0 after the input given so far, as
-    /// Ctrl-D does on an empty line.
-    pub fn end_input(&mut self) {
-        self.host.input.push_back(Vec::new());
-    }
-
-    /// Sends T SIGINT, as Ctrl-C does.
-    pub fn interrupt(&mut self) {
-        self.host.interrupted = true;
-    }
-
-    /// What T wrote to its terminal since the last call.
+    /// What T and terminal echo wrote since the last call.
     pub fn take_output(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.host.output)
+        self.host.tty.take_output()
     }
 
     /// The paths of the files that changed since the last call.
@@ -370,9 +369,14 @@ impl Session {
         self.host.files.get(path).map(|f| f.data.clone())
     }
 
-    /// Creates or replaces a file, without counting it as a change.
+    /// Creates or replaces a user file, without counting it as a change.
+    /// System startup files (/bin/t and /tsystem/tfix13.t) are protected.
     pub fn add_file(&mut self, path: &str, data: Vec<u8>) {
-        self.host.add(path.to_string(), data);
+        if let Ok(resolved) = self.host.resolve(path.as_bytes())
+            && !Browser::is_system_path(&resolved)
+        {
+            self.host.add(resolved, data);
+        }
     }
 }
 
@@ -385,9 +389,7 @@ mod tests {
             files: BTreeMap::new(),
             fds: vec![Some(Fd::Terminal)],
             cwd: HOME.to_string(),
-            input: VecDeque::new(),
-            output: Vec::new(),
-            interrupted: false,
+            tty: Tty::default(),
             changed: BTreeSet::new(),
             clock: 0,
         };
@@ -410,13 +412,48 @@ mod tests {
         let mut host = browser();
         assert_eq!(host.read(0, &mut [0; 8]), Ok(None), "no input is pending");
         // "ab" and Ctrl-D, Ctrl-D, "cdefg" and Enter, Ctrl-D, Ctrl-D.
-        for record in [&b"ab"[..], b"", b"cdefg\n", b"", b""] {
-            host.input.push_back(record.to_vec());
-        }
+        host.tty.input(b"ab\x04\x04cdefg\r\x04\x04");
         assert_eq!(host.readable(0), Ok(8));
         assert_eq!(host.read(0, &mut []), Ok(Some(0)), "reading nothing");
         assert_eq!(reads(&mut host, 4), ["ab", "", "cdef", "g\n", "", ""]);
         assert_eq!(host.readable(0), Ok(0));
+    }
+
+    #[test]
+    fn browser_terminal_signals_and_clock() {
+        let mut host = browser();
+        let t0 = host.clock();
+        let t1 = host.clock();
+        assert!(t1 >= t0);
+
+        host.tty.input(b"queued\npartial\x03");
+        assert_eq!(host.signals(), SignalSet::of(SIGINT));
+        assert_eq!(host.signals(), SignalSet::EMPTY);
+        assert_eq!(host.readable(0), Ok(0));
+        assert_eq!(host.read(0, &mut [0; 8]), Ok(None));
+    }
+
+    #[test]
+    fn cwd_remains_a_directory_after_unlinking_last_file() {
+        let mut host = browser();
+        host.add(format!("{HOME}/sub/nested/only.t"), b"data".to_vec());
+        host.chdir(b"sub/nested").unwrap();
+        assert_eq!(host.getcwd().unwrap(), format!("{HOME}/sub/nested").into_bytes());
+
+        host.unlink(b"only.t").unwrap();
+        assert!(host.is_dir(&format!("{HOME}/sub/nested")));
+        assert!(host.is_dir(&format!("{HOME}/sub")));
+        assert_eq!(host.stat(b".").unwrap().mode, 0o040755);
+
+        // Creating a new file in the now-empty cwd still succeeds.
+        let flags = OpenFlags {
+            write: true,
+            create: true,
+            ..OpenFlags::default()
+        };
+        let fd = host.open(b"fresh.t", flags, 0).unwrap();
+        assert_eq!(host.write(fd, b"ok"), Ok(2));
+        assert_eq!(host.files[&format!("{HOME}/sub/nested/fresh.t")].data, b"ok");
     }
 
     #[test]
@@ -441,5 +478,28 @@ mod tests {
         assert_eq!(host.read(fd, &mut buf), Err(EBADF));
         assert_eq!(host.write(fd, b"!"), Ok(1));
         assert_eq!(host.files[&format!("{HOME}/f")].data, b"old!");
+    }
+
+    #[test]
+    fn add_file_does_not_overwrite_system_startup_files() {
+        // Minimal valid 32-bit big-endian SPARC ELF header with 0 program headers.
+        let mut elf = vec![0u8; 52];
+        elf[0..6].copy_from_slice(b"\x7fELF\x01\x02");
+        elf[18..20].copy_from_slice(&2u16.to_be_bytes());
+        elf[42..44].copy_from_slice(&32u16.to_be_bytes());
+
+        let mut session = Session::new(elf, b"(herald tfix13)".to_vec()).unwrap();
+        assert_eq!(session.file(BIN_PATH), Some(Vec::new()));
+        assert_eq!(session.file(TFIX_PATH), Some(b"(herald tfix13)".to_vec()));
+
+        session.add_file(BIN_PATH, b"clobbered".to_vec());
+        session.add_file(TFIX_PATH, b"clobbered".to_vec());
+        session.add_file("/tsystem/../tsystem/tfix13.t", b"clobbered".to_vec());
+        session.add_file("//bin/t", b"clobbered".to_vec());
+        session.add_file("/home/t/user.t", b"(+ 1 2)".to_vec());
+
+        assert_eq!(session.file(BIN_PATH), Some(Vec::new()));
+        assert_eq!(session.file(TFIX_PATH), Some(b"(herald tfix13)".to_vec()));
+        assert_eq!(session.file("/home/t/user.t"), Some(b"(+ 1 2)".to_vec()));
     }
 }

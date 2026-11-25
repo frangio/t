@@ -25,10 +25,12 @@ window.onresize = () => fit.fit();
 term.focus();
 
 const load = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+const encoder = new TextEncoder();
 await init();
-const session = new Session(await load("t.elf"));
-session.add_file("/tsystem/tfix13.t", await load("tfix13.t"));
-for (const key of storedPaths()) session.add_file(key.slice(prefix.length), Uint8Array.fromBase64(storage.getItem(key)));
+const session = new Session(await load("t.elf"), await load("tfix13.t"));
+for (const key of storedPaths()) {
+  session.add_file(key.slice(prefix.length), Uint8Array.fromBase64(storage.getItem(key)));
+}
 
 let state;
 function run() {
@@ -52,40 +54,10 @@ function save(paths) {
   }
 }
 
-// The line discipline of a cooked terminal: echo, erase, and a line goes to
-// T when Enter ends it, or Ctrl-D, which on an empty line means end of file.
-// Ctrl-C discards the line and interrupts T.
-let line = "";
-function send(text) {
-  session.input(new TextEncoder().encode(text));
-  if (state === "input") run();
-}
 term.onData((data) => {
-  for (const c of data) {
-    if (c === "\r") {
-      term.write("\n");
-      send(line + "\n");
-      line = "";
-    } else if (c === "\x7f" || c === "\b") {
-      if (line) term.write("\b \b");
-      line = line.slice(0, -1);
-    } else if (c === "\x03") {
-      term.write("^C\n");
-      line = "";
-      session.interrupt();
-      if (state === "input") run();
-    } else if (c === "\x04") {
-      if (line) send(line);
-      else {
-        session.end_input();
-        if (state === "input") run();
-      }
-      line = "";
-    } else if (c >= " ") {
-      line += c;
-      term.write(c);
-    }
-  }
+  session.input(encoder.encode(data));
+  term.write(session.take_output());
+  if (state === "input") run();
 });
 
 run();
