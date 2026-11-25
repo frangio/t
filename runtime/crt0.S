@@ -18,3 +18,11 @@ _start:
 	 nop
 	unimp	0			! t_start does not return
 	.size	_start, . - _start
+
+/* Called by newlib's exit(); there is nothing to finalize. */
+	.global	_fini
+	.type	_fini, #function
+_fini:
+	retl
+	 nop
+	.size	_fini, . - _fini

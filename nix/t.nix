@@ -1,50 +1,27 @@
-# T 3.1: the SPARC executable (xt) linked with the runtime in runtime/,
-# run under QEMU's SPARC user mode emulator.
+# T 3.1: t.elf run under QEMU's SPARC user mode emulator.
 {
-  lib,
-  stdenvNoCC,
   runCommand,
   runtimeShell,
-  gnumake,
   qemu-user,
-  sparc-toolchain,
-  newlib,
-  compiler-rt,
-  xt,
+  t-elf,
 }:
-stdenvNoCC.mkDerivation (finalAttrs: {
-  pname = "t";
-  version = "3.1";
+let
+  t =
+    runCommand "t-3.1"
+      {
+        passthru.tests.repl = test;
+        meta.mainProgram = "t";
+      }
+      ''
+        mkdir -p $out/bin
+        cat > $out/bin/t <<EOF
+        #!${runtimeShell}
+        exec ${qemu-user}/bin/qemu-sparc ${t-elf}/t.elf "\$@"
+        EOF
+        chmod +x $out/bin/t
+      '';
 
-  src = lib.fileset.toSource {
-    root = ../runtime;
-    fileset = lib.fileset.difference ../runtime (lib.fileset.maybeMissing ../runtime/build);
-  };
-
-  nativeBuildInputs = [ gnumake sparc-toolchain ];
-
-  makeFlags = [
-    "XT=${xt}"
-    "NEWLIB=${newlib}"
-    "COMPILER_RT=${compiler-rt}"
-  ];
-
-  installPhase = ''
-    runHook preInstall
-    install -Dm755 build/t.elf -t $out/lib/t
-    mkdir -p $out/bin
-    cat > $out/bin/t <<EOF
-    #!${runtimeShell}
-    exec ${qemu-user}/bin/qemu-sparc $out/lib/t/t.elf "\$@"
-    EOF
-    chmod +x $out/bin/t
-    runHook postInstall
-  '';
-
-  # t.elf is a SPARC program; the host's strip and patchelf don't apply.
-  dontFixup = true;
-
-  passthru.tests.repl = runCommand "t-test-repl" { } ''
+  test = runCommand "t-test-repl" { } ''
     cat > hello.t <<'EOF'
     (herald hello)
     (define (sq x) (* x x))
@@ -52,7 +29,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     EOF
 
     # The garbage collector runs while BUILD makes its lists.
-    ${finalAttrs.finalPackage}/bin/t > out <<'EOF'
+    ${t}/bin/t > out <<'EOF'
     (+ 1 2)
     (expt 2 100)
     (sqrt 2.0)
@@ -78,10 +55,5 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     if grep -q 'Error' out; then echo 'T reported an error'; exit 1; fi
     touch $out
   '';
-
-  meta = {
-    description = "T 3.1, Yale's Scheme dialect, running under qemu-sparc";
-    mainProgram = "t";
-    platforms = [ "x86_64-linux" ];
-  };
-})
+in
+t

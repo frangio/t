@@ -1,20 +1,15 @@
 # Build build/t.elf: the T executable (xt) linked with this runtime.
 #
-# Inputs, set by nix/t.nix or by `nix develop`:
-#   XT           xt.bin and xt.ld (nix/xt.nix)
-#   NEWLIB       newlib's include/ and lib/ (nix/newlib.nix)
-#   COMPILER_RT  compiler-rt's builtins (nix/compiler-rt.nix)
+# Run inside the SPARC build environment (nix/t-elf.nix, or `nix develop`),
+# which sets CC, LD and OBJCOPY to SPARC tools that find newlib and
+# compiler-rt. XT is the directory with xt.bin and xt.ld (nix/xt.nix).
 
-CC      = sparc-elf-cc
-LD      = sparc-elf-ld
-OBJCOPY = sparc-elf-objcopy
-
-CFLAGS  = -std=gnu11 -O2 -Wall -Wextra -Werror \
-          -ffunction-sections -fdata-sections -isystem $(NEWLIB)/include
+CFLAGS  = -std=gnu11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections
 # The stack stays executable, as it was on SunOS.
 LDFLAGS = -L $(XT) -T t.ld -z max-page-size=0x1000 -z execstack \
           --gc-sections --no-warn-rwx-segments
-LIBS    = $(NEWLIB)/lib/libc.a $(COMPILER_RT)/lib/libclang_rt.builtins-sparc.a
+# newlib, and compiler-rt's builtins, which it also installs as libgcc.a.
+LIBS    = -lc -lgcc
 
 SRCS = crt0.S start.c link.c \
        arith.S ctype.c errlist.c libm.c signal.c stdio.c syscalls.c \

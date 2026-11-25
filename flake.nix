@@ -22,16 +22,9 @@
 
       checks.${system}.repl = packages.t.tests.repl;
 
-      devShells.${system}.default = pkgs.mkShellNoCC {
-        packages = [
-          packages.sparc-toolchain
-          pkgs.gnumake
-          pkgs.python3
-          pkgs.qemu-user
-        ];
-        NEWLIB = packages.newlib;
-        COMPILER_RT = packages.compiler-rt;
-        XT = packages.xt;
-      };
+      # The environment nix/t-elf.nix builds in, for `make -C runtime`.
+      devShells.${system}.default = packages.t-elf.overrideAttrs (old: {
+        nativeBuildInputs = old.nativeBuildInputs or [ ] ++ [ pkgs.qemu-user ];
+      });
     };
 }
