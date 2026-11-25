@@ -6,7 +6,6 @@
 
 /* Numbers from the Linux kernel's arch/sparc/include/uapi/asm/unistd_32.h. */
 enum {
-	LINUX_exit = 1,
 	LINUX_open = 5,
 	LINUX_close = 6,
 	LINUX_link = 9,
