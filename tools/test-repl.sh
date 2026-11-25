@@ -1,6 +1,6 @@
 #!/bin/sh
 # Check that T evaluates, compiles and loads, survives garbage collection,
-# exits at the end of its input, and handles signals.
+# exits at the end of its input, handles signals, and sees waiting input.
 #
 #   test-repl.sh COMMAND...    COMMAND runs T, such as `qemu-sparc t.elf`,
 #                              with TSYSTEM set to the tsystem directory
@@ -72,7 +72,12 @@ await '^> '
 sleep 1
 kill -INT $pid
 await '^Interrupt'
+
+# CHAR-READY? sees a line that arrives while T is running.
+echo "(block (read-char (standard-input)) (do () ((char-ready? (standard-input)) 'ready)))" >&3
+sleep 1
 echo '(+ 1 2)' >&3
+await '^>> READY'
 exec 3>&-
 wait $pid
 expect '>> 3'

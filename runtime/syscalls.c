@@ -105,10 +105,14 @@ int sunos_stat(const char *path, void *buf)
 	return SYSCALL(LINUX_stat, path, buf, 0);
 }
 
-/* ioctl(2), passed through: Linux/SPARC kept SunOS's request numbers. */
-int sunos_ioctl(int fd, unsigned long request, void *arg)
+/*
+ * ioctl(2). T declares the request as rep/extend, so it passes the address
+ * of its FIONREAD constant instead of the value. Linux/SPARC kept SunOS's
+ * request numbers.
+ */
+int sunos_ioctl(int fd, const unsigned long *request, void *arg)
 {
-	return SYSCALL(LINUX_ioctl, fd, request, arg);
+	return SYSCALL(LINUX_ioctl, fd, *request, arg);
 }
 
 /*

@@ -33,7 +33,7 @@ int sunos_sscanf(const char *s, const char *format, ...);
 
 /* System calls whose arguments or results differ from newlib's. */
 int sunos_stat(const char *path, void *buf);
-int sunos_ioctl(int fd, unsigned long request, void *arg);
+int sunos_ioctl(int fd, const unsigned long *request, void *arg);
 char *sunos_getwd(char *buf);
 
 struct sunos_sigvec;
