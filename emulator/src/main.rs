@@ -15,7 +15,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use emulator::{Errno, Host, Machine, OpenFlags, SIGINT, Stat, Stop, errno::*};
+use emulator::{Errno, Host, Machine, OpenFlags, SIGINT, SignalSet, Stat, Stop, errno::*};
 
 /// Set when the emulator gets SIGINT, to pass it on to the program.
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
@@ -196,11 +196,11 @@ impl Host for Native {
         self.start.elapsed().as_micros() as u64
     }
 
-    fn signals(&mut self) -> u32 {
+    fn signals(&mut self) -> SignalSet {
         if INTERRUPTED.swap(false, Ordering::Relaxed) {
-            1 << (SIGINT - 1)
+            SignalSet::of(SIGINT)
         } else {
-            0
+            SignalSet::EMPTY
         }
     }
 }

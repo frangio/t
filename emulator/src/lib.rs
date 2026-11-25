@@ -12,9 +12,8 @@ mod signal;
 mod syscall;
 
 pub use cpu::Trap;
+pub use signal::{SIGINT, SignalSet};
 pub use syscall::{Errno, Host, OpenFlags, Stat, errno};
-
-pub use signal::SIGINT;
 
 pub struct Machine {
     cpu: cpu::Cpu,
@@ -65,9 +64,9 @@ impl Machine {
         trace: Option<&mut dyn std::io::Write>,
     ) -> Stop {
         // The time between runs is not run time.
-        self.signals.run_clock.resume(host.clock());
+        self.signals.resume_clock(host.clock());
         let stop = self.run_slice(host, budget, trace);
-        self.signals.run_clock.pause(host.clock());
+        self.signals.pause_clock(host.clock());
         stop
     }
 
@@ -81,9 +80,7 @@ impl Machine {
             if i % 0x10000 == 0 {
                 self.poll_signals(host);
             }
-            if self.signals.pending & !self.signals.blocked != 0
-                && let Some(stop) = self.deliver_pending()
-            {
+            if let Some(stop) = self.deliver_pending() {
                 return stop;
             }
             if let Some(out) = trace.as_mut()
@@ -91,17 +88,11 @@ impl Machine {
             {
                 write!(out, "{}", self.cpu).unwrap();
             }
-            let Err(trap) = self.step() else { continue };
+            let Err(trap) = self.cpu.step(&mut self.mem) else {
+                continue;
+            };
             let stop = match trap {
                 Trap::Software(0x10) => self.syscall(host),
-                Trap::Software(3) => match self.cpu.flush_windows(&mut self.mem) {
-                    Ok(()) => {
-                        self.cpu.pc = self.cpu.npc;
-                        self.cpu.npc = self.cpu.npc.wrapping_add(4);
-                        None
-                    }
-                    Err(trap) => self.fault(trap),
-                },
                 trap => self.fault(trap),
             };
             if let Some(stop) = stop {
@@ -124,25 +115,5 @@ impl Machine {
             mem: memory::Memory::default(),
             signals: Default::default(),
         }
-    }
-
-    /// C.5: executes the instruction at PC, or annuls it. A trap leaves PC
-    /// and nPC at the trapping instruction.
-    fn step(&mut self) -> Result<(), Trap> {
-        let (pc, npc) = (self.cpu.pc, self.cpu.npc);
-        self.cpu.pc = npc;
-        self.cpu.npc = npc.wrapping_add(4);
-        if self.cpu.annul {
-            self.cpu.annul = false;
-            return Ok(());
-        }
-        self.mem
-            .read_u32(pc)
-            .map_err(|_| Trap::InstructionAccessException)
-            .and_then(|instruction| self.execute(instruction, pc))
-            .inspect_err(|_| {
-                self.cpu.pc = pc;
-                self.cpu.npc = npc;
-            })
     }
 }

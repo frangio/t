@@ -4,7 +4,6 @@
 //! it. The frame layout is the kernel's, and qemu's.
 
 use crate::cpu::Trap;
-use crate::fpu;
 use crate::memory::Fault;
 use crate::syscall::{Errno, Host, errno::*};
 use crate::{Machine, Stop};
@@ -17,6 +16,31 @@ const SIGKILL: u32 = 9;
 const SIGBUS: u32 = 10;
 const SIGSEGV: u32 = 11;
 const SIGSTOP: u32 = 17;
+
+/// A set of POSIX signals, returned by [`Host::signals`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SignalSet(u32);
+
+impl SignalSet {
+    pub const EMPTY: SignalSet = SignalSet(0);
+
+    /// A set containing only signal `sig` (1..=32), or empty if out of range.
+    pub const fn of(sig: u32) -> SignalSet {
+        if sig >= 1 && sig <= 32 {
+            SignalSet(1 << (sig - 1))
+        } else {
+            SignalSet::EMPTY
+        }
+    }
+
+    pub fn insert(&mut self, sig: u32) {
+        self.0 |= Self::of(sig).0;
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+}
 
 /// A set of signals, as in sigset_t: bit n - 1 for signal n.
 fn bit(sig: u32) -> u32 {
@@ -51,6 +75,12 @@ struct Action {
     mask: u32,
 }
 
+impl Action {
+    fn is_ignored(self, sig: u32) -> bool {
+        self.handler == SIG_IGN || (self.handler == SIG_DFL && IGNORED_BY_DEFAULT & bit(sig) != 0)
+    }
+}
+
 /// An interval timer, in microseconds of its clock.
 #[derive(Clone, Copy, Default)]
 struct Timer {
@@ -61,21 +91,40 @@ struct Timer {
 #[derive(Default)]
 pub(crate) struct Signals {
     actions: [Action; 32],
-    pub pending: u32,
-    pub blocked: u32,
+    pending: u32,
+    blocked: u32,
     /// Set while a system call waits to be made again, so that a signal
     /// delivered meanwhile makes it fail with EINTR, without SA_RESTART.
-    pub waiting: bool,
+    waiting: bool,
     /// ITIMER_REAL, ITIMER_VIRTUAL and ITIMER_PROF.
     timers: [Timer; 3],
     /// The time the virtual and profiling timers count.
-    pub run_clock: RunClock,
+    run_clock: RunClock,
+}
+
+impl Signals {
+    pub(crate) fn set_waiting(&mut self, waiting: bool) {
+        self.waiting = waiting;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_waiting(&self) -> bool {
+        self.waiting
+    }
+
+    pub(crate) fn resume_clock(&mut self, now: u64) {
+        self.run_clock.resume(now);
+    }
+
+    pub(crate) fn pause_clock(&mut self, now: u64) {
+        self.run_clock.pause(now);
+    }
 }
 
 /// The microseconds of host clock the program has run: while the machine
 /// runs, but not between runs or while a system call waits.
 #[derive(Default)]
-pub(crate) struct RunClock {
+struct RunClock {
     /// The time run up to the last pause.
     paused: u64,
     /// The host clock at the last resume, while running.
@@ -83,17 +132,17 @@ pub(crate) struct RunClock {
 }
 
 impl RunClock {
-    pub fn resume(&mut self, now: u64) {
+    fn resume(&mut self, now: u64) {
         self.resumed = Some(now);
     }
 
-    pub fn pause(&mut self, now: u64) {
+    fn pause(&mut self, now: u64) {
         self.paused = self.time(now);
         self.resumed = None;
     }
 
     /// The time run when the host clock reads now.
-    pub fn time(&self, now: u64) -> u64 {
+    fn time(&self, now: u64) -> u64 {
         self.paused + self.resumed.map_or(0, |t| now.saturating_sub(t))
     }
 }
@@ -121,15 +170,14 @@ fn signal_for(trap: Trap) -> u32 {
 impl Machine {
     /// Makes sig pending, unless it would be ignored.
     pub(crate) fn raise(&mut self, sig: u32) {
-        let handler = self.signals.actions[sig as usize - 1].handler;
-        if handler != SIG_IGN && !(handler == SIG_DFL && IGNORED_BY_DEFAULT & bit(sig) != 0) {
+        if !self.signals.actions[sig as usize - 1].is_ignored(sig) {
             self.signals.pending |= bit(sig);
         }
     }
 
     /// Takes the signals from outside and those of expired timers.
     pub(crate) fn poll_signals(&mut self, host: &mut dyn Host) {
-        let mut from_host = host.signals();
+        let mut from_host = host.signals().0;
         while from_host != 0 {
             self.raise(from_host.trailing_zeros() + 1);
             from_host &= from_host - 1;
@@ -146,15 +194,21 @@ impl Machine {
         }
     }
 
-    /// Delivers the lowest pending signal that is not blocked.
+    /// Delivers the lowest pending signal that is not blocked, if any.
     pub(crate) fn deliver_pending(&mut self) -> Option<Stop> {
-        let sig = (self.signals.pending & !self.signals.blocked).trailing_zeros() + 1;
+        let deliverable = self.signals.pending & !self.signals.blocked;
+        if deliverable == 0 {
+            return None;
+        }
+        let sig = deliverable.trailing_zeros() + 1;
         self.signals.pending &= !bit(sig);
-        match self.signals.actions[sig as usize - 1].handler {
-            SIG_IGN => None,
-            SIG_DFL if IGNORED_BY_DEFAULT & bit(sig) != 0 => None,
-            SIG_DFL => Some(Stop::Killed(sig)),
-            _ => self.enter_handler(sig).err().map(|_| Stop::Killed(SIGSEGV)),
+        let action = self.signals.actions[sig as usize - 1];
+        if action.is_ignored(sig) {
+            None
+        } else if action.handler == SIG_DFL {
+            Some(Stop::Killed(sig))
+        } else {
+            self.enter_handler(sig).err().map(|_| Stop::Killed(SIGSEGV))
         }
     }
 
@@ -179,14 +233,12 @@ impl Machine {
         let cpu = &mut self.cpu;
         if cpu.annul {
             cpu.annul = false;
-            cpu.pc = cpu.npc;
-            cpu.npc = cpu.npc.wrapping_add(4);
+            cpu.advance();
         }
         if std::mem::take(&mut self.signals.waiting) && action.flags & SA_RESTART == 0 {
             cpu.set(8, EINTR);
             cpu.c = true;
-            cpu.pc = cpu.npc;
-            cpu.npc = cpu.npc.wrapping_add(4);
+            cpu.advance();
         }
         cpu.flush_windows(&mut self.mem)?;
 
@@ -231,29 +283,28 @@ impl Machine {
         let [psr, pc, npc, y] = mem.read_words(at(REGS))?;
         let regs: [u32; 16] = mem.read_words(at(REGS + 16))?;
         let [mask, fpu_save] = mem.read_words(at(MASK))?;
-        let [rwin_save] = mem.read_words(at(INSNS + 16))?;
+        let rwin_save = mem.read_u32(at(INSNS + 16))?;
         if regs[14] & 7 != 0 || (pc | npc) & 3 != 0 || fpu_save & 3 != 0 || rwin_save != 0 {
             return Err(Trap::DataAccessException);
         }
-        let (mut f, mut fsr) = (self.cpu.f, self.cpu.fsr);
-        if fpu_save != 0 {
-            f = mem.read_words(fpu_save)?;
-            let [saved_fsr] = mem.read_words(fpu_save.wrapping_add(128))?;
-            fsr = fpu::load_fsr(fsr, saved_fsr);
-        }
+        let saved_fpu = if fpu_save != 0 {
+            let f: [u32; 32] = mem.read_words(fpu_save)?;
+            let saved_fsr = mem.read_u32(fpu_save.wrapping_add(128))?;
+            Some((f, saved_fsr))
+        } else {
+            None
+        };
 
         let cpu = &mut self.cpu;
-        (cpu.n, cpu.z, cpu.v, cpu.c) = (
-            psr >> 23 & 1 != 0,
-            psr >> 22 & 1 != 0,
-            psr >> 21 & 1 != 0,
-            psr >> 20 & 1 != 0,
-        );
+        cpu.set_icc_from_psr(psr);
         cpu.y = y;
         for (r, &value) in regs.iter().enumerate() {
             cpu.set(r as u32, value);
         }
-        (cpu.f, cpu.fsr) = (f, fsr);
+        if let Some((f, saved_fsr)) = saved_fpu {
+            cpu.f = f;
+            cpu.set_fsr(saved_fsr);
+        }
         (cpu.pc, cpu.npc) = (pc, npc);
         self.signals.blocked = mask & !UNBLOCKABLE;
         Ok(())
@@ -281,9 +332,7 @@ impl Machine {
                 mask,
             };
             self.signals.actions[sig as usize - 1] = new;
-            if new.handler == SIG_IGN
-                || (new.handler == SIG_DFL && IGNORED_BY_DEFAULT & bit(sig) != 0)
-            {
+            if new.is_ignored(sig) {
                 self.signals.pending &= !bit(sig);
             }
         }
@@ -307,8 +356,7 @@ impl Machine {
         }
         let old = self.signals.blocked;
         if set != 0 {
-            let [set] = self.mem.read_words(set)?;
-            let set = set & !UNBLOCKABLE;
+            let set = self.mem.read_u32(set)? & !UNBLOCKABLE;
             self.signals.blocked = match how {
                 1 => old | set,
                 2 => old & !set,
@@ -397,7 +445,7 @@ mod tests {
     /// handler at 0x4000 set through rt_sigaction.
     fn machine() -> Machine {
         let mut m = Machine::new_for_test();
-        m.mem.stack = 0x1_0000..0x2_0000;
+        m.mem.set_stack(0x1_0000..0x2_0000);
         let act = 0x1_f000;
         for (i, value) in [0x4000, SA_RESTART, 0xdead, 1 << (SIGINT - 1), 0]
             .into_iter()
@@ -487,8 +535,8 @@ mod tests {
         fn clock(&mut self) -> u64 {
             self.0
         }
-        fn signals(&mut self) -> u32 {
-            0
+        fn signals(&mut self) -> SignalSet {
+            SignalSet::EMPTY
         }
         fn open(&mut self, _: &[u8], _: crate::OpenFlags, _: u32) -> Result<u32, Errno> {
             unimplemented!()
@@ -577,5 +625,21 @@ mod tests {
                 pc: 0x2468
             })
         );
+    }
+
+    #[test]
+    fn deliver_pending_is_noop_when_nothing_is_unblocked() {
+        let mut m = machine();
+        // Nothing pending.
+        assert_eq!(m.deliver_pending(), None);
+        // Pending, but blocked.
+        m.signals.blocked = bit(SIGINT);
+        m.raise(SIGINT);
+        assert_eq!(m.deliver_pending(), None);
+        assert_eq!(m.signals.pending, bit(SIGINT));
+        // Unblocking makes it deliverable.
+        m.signals.blocked = 0;
+        assert_eq!(m.deliver_pending(), Some(Stop::Killed(SIGINT)));
+        assert_eq!(m.signals.pending, 0);
     }
 }

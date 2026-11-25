@@ -360,20 +360,20 @@ fn operate(cpu: &Cpu, insn: u32) -> Result<(Out, u32), u32> {
 }
 
 /// Executes an FPop and completes it as in C.7 complete_fp_execution.
-pub fn fpop(cpu: &mut Cpu, insn: u32) -> Result<(), Trap> {
+pub(crate) fn fpop(cpu: &mut Cpu, insn: u32) -> Result<(), Trap> {
     let rd = (insn >> 25 & 31) as usize;
     let (out, texc) = match operate(cpu, insn) {
         Ok((Out::Reg(F { fmt: D, .. }), _)) if rd & 1 != 0 => {
-            return Err(fp_exception(cpu, INVALID_FP_REGISTER));
+            return Err(cpu.fp_exception(INVALID_FP_REGISTER));
         }
         Ok(done) => done,
-        Err(ftt) => return Err(fp_exception(cpu, ftt)),
+        Err(ftt) => return Err(cpu.fp_exception(ftt)),
     };
     let tem = cpu.fsr >> 23 & 0x1f;
     if texc & tem != 0 {
         let cexc = 1 << (31 - (texc & tem).leading_zeros());
         cpu.fsr = cpu.fsr & !CEXC | cexc;
-        return Err(fp_exception(cpu, IEEE_754_EXCEPTION));
+        return Err(cpu.fp_exception(IEEE_754_EXCEPTION));
     }
     // cexc <- texc; aexc <- aexc or texc; ftt <- 0
     cpu.fsr = cpu.fsr & !(FTT | CEXC) | texc << 5 | texc;
@@ -386,22 +386,6 @@ pub fn fpop(cpu: &mut Cpu, insn: u32) -> Result<(), Trap> {
         Out::Fcc(fcc) => cpu.fsr = cpu.fsr & !(3 << 10) | fcc << 10,
     }
     Ok(())
-}
-
-fn fp_exception(cpu: &mut Cpu, ftt: u32) -> Trap {
-    cpu.fsr = cpu.fsr & !FTT | ftt << 14;
-    Trap::FpException
-}
-
-/// The trap for a double-precision load or store with an odd register.
-pub fn invalid_fp_register(cpu: &mut Cpu) -> Trap {
-    fp_exception(cpu, INVALID_FP_REGISTER)
-}
-
-/// LDFSR: the FSR after loading word. ver, ftt and qne (always 0) keep
-/// their values, and the reserved and unused bits read as zero.
-pub fn load_fsr(fsr: u32, word: u32) -> u32 {
-    word & 0xcfc0_0fff | fsr & 0x000f_c000
 }
 
 /// Expectations from IEEE 754 and Appendix N.

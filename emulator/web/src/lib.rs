@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use emulator::{Errno, Host, Machine, OpenFlags, SIGINT, Stat, Stop, errno::*};
+use emulator::{Errno, Host, Machine, OpenFlags, SIGINT, SignalSet, Stat, Stop, errno::*};
 use wasm_bindgen::prelude::*;
 
 const HOME: &str = "/home/t";
@@ -284,11 +284,11 @@ impl Host for Browser {
         (now() * 1000.0) as u64
     }
 
-    fn signals(&mut self) -> u32 {
+    fn signals(&mut self) -> SignalSet {
         if std::mem::take(&mut self.interrupted) {
-            1 << (SIGINT - 1)
+            SignalSet::of(SIGINT)
         } else {
-            0
+            SignalSet::EMPTY
         }
     }
 }

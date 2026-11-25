@@ -2,7 +2,8 @@
 //! arguments in %o0 to %o5, and the result in %o0, or the error number with
 //! the carry flag set. They are the ones in runtime/linux.h.
 
-use crate::memory::{Fault, PAGE_SIZE};
+use crate::memory::Fault;
+use crate::signal::SignalSet;
 use crate::{Machine, Stop};
 
 pub type Errno = u32;
@@ -112,8 +113,8 @@ pub trait Host {
     /// Microseconds since some fixed time, for the interval timers.
     fn clock(&mut self) -> u64;
     /// The signals sent to the program from outside since the last call,
-    /// such as SIGINT for Ctrl-C, as a set with bit n - 1 for signal n.
-    fn signals(&mut self) -> u32;
+    /// such as [`crate::SIGINT`] for Ctrl-C.
+    fn signals(&mut self) -> SignalSet;
 }
 
 impl Machine {
@@ -121,25 +122,25 @@ impl Machine {
     /// the trap. Returns why the machine must stop, if it must.
     pub(crate) fn syscall(&mut self, host: &mut dyn Host) -> Option<Stop> {
         let [a, b, c, d] = [8, 9, 10, 11].map(|r| self.cpu.get(r));
-        self.signals.waiting = false;
+        self.signals.set_waiting(false);
         let path = |addr| self.mem.read_cstr(addr).map_err(Errno::from);
         let result = match self.cpu.get(1) {
             1 | 188 => return Some(Stop::Exited(a as u8)), // exit, exit_group
             3 => {
                 let mut buf = vec![0; c.min(1 << 16) as usize];
                 // Time spent waiting is not run time.
-                self.signals.run_clock.pause(host.clock());
+                self.signals.pause_clock(host.clock());
                 let result = host.read(a, &mut buf);
-                self.signals.run_clock.resume(host.clock());
+                self.signals.resume_clock(host.clock());
                 match result {
                     // Make the call again when there is input, or after a
                     // signal's handler if it has SA_RESTART.
                     Ok(None) => {
-                        self.signals.waiting = true;
+                        self.signals.set_waiting(true);
                         return Some(Stop::NeedInput);
                     }
                     Err(EINTR) => {
-                        self.signals.waiting = true;
+                        self.signals.set_waiting(true);
                         self.poll_signals(host);
                         return None;
                     }
@@ -151,13 +152,7 @@ impl Machine {
                     Err(errno) => Err(errno),
                 }
             }
-            4 => {
-                let mut buf = vec![0; c as usize];
-                self.mem
-                    .read_bytes(b, &mut buf)
-                    .map_err(Errno::from)
-                    .and_then(|()| host.write(a, &buf).map(|n| n as u32))
-            }
+            4 => self.sys_write(host, a, b, c),
             5 => path(a).and_then(|p| host.open(&p, OpenFlags::decode(b)?, c)),
             6 => host.close(a).map(|()| 0),
             9 => path(a)
@@ -165,7 +160,7 @@ impl Machine {
                 .map(|()| 0),
             10 => path(a).and_then(|p| host.unlink(&p)).map(|()| 0),
             12 => path(a).and_then(|p| host.chdir(&p)).map(|()| 0),
-            17 => Ok(self.set_brk(a)),
+            17 => Ok(self.mem.set_brk(a)),
             38 => path(a)
                 .and_then(|p| host.stat(&p))
                 .and_then(|st| Ok(self.write_stat(b, &st).map(|()| 0)?)),
@@ -185,7 +180,7 @@ impl Machine {
                     return Err(ERANGE);
                 }
                 self.mem.write_bytes(a, &cwd)?;
-                self.mem.write_u8(a + cwd.len() as u32, 0)?;
+                self.mem.write_u8(a.checked_add(cwd.len() as u32).ok_or(EFAULT)?, 0)?;
                 Ok(cwd.len() as u32 + 1)
             }),
             216 => {
@@ -202,21 +197,44 @@ impl Machine {
         };
         self.cpu.set(8, value);
         self.cpu.c = failed;
-        self.cpu.pc = self.cpu.npc;
-        self.cpu.npc = self.cpu.npc.wrapping_add(4);
+        self.cpu.advance();
         None
     }
 
-    /// brk(2): moves the end of the heap to end, unless that is below its
-    /// start or reaches the stack, and returns the end.
-    fn set_brk(&mut self, end: u32) -> u32 {
-        let heap = &mut self.mem.heap;
-        if end >= heap.start && end <= self.mem.stack.start {
-            let old_end = std::mem::replace(&mut heap.end, end);
-            // Freed pages read as zeros when the heap grows again.
-            self.mem.unmap(end, old_end.next_multiple_of(PAGE_SIZE));
+    /// write(2): copies and writes in bounded chunks so a bogus huge count
+    /// faults without allocating a giant buffer, while valid large writes
+    /// still complete.
+    fn sys_write(
+        &mut self,
+        host: &mut dyn Host,
+        fd: u32,
+        addr: u32,
+        len: u32,
+    ) -> Result<u32, Errno> {
+        const CHUNK: u32 = 1 << 16;
+        if len == 0 {
+            return host.write(fd, &[]).map(|n| n as u32);
         }
-        self.mem.heap.end
+        let mut buf = vec![0; len.min(CHUNK) as usize];
+        let mut written = 0u32;
+        while written < len {
+            let n = (len - written).min(CHUNK);
+            let chunk = &mut buf[..n as usize];
+            let chunk_addr = addr.checked_add(written).ok_or(EFAULT)?;
+            self.mem.read_bytes(chunk_addr, chunk)?;
+            match host.write(fd, chunk) {
+                Ok(0) => break,
+                Ok(k) => {
+                    written += k as u32;
+                    if k < n as usize {
+                        break;
+                    }
+                }
+                Err(e) if written == 0 => return Err(e),
+                Err(_) => break,
+            }
+        }
+        Ok(written)
     }
 
     /// Writes st at addr, which need not be aligned.
@@ -253,10 +271,11 @@ mod tests {
     use std::collections::VecDeque;
 
     /// A host whose reads give the results it is told to, which reads
-    /// fill with b'x', and which records the flags of the last open.
+    /// fill with b'x', and which records writes and the flags of the last open.
     #[derive(Default)]
     struct Script {
         reads: VecDeque<Result<Option<usize>, Errno>>,
+        written: Vec<u8>,
         opened: Option<OpenFlags>,
     }
 
@@ -272,11 +291,12 @@ mod tests {
         fn clock(&mut self) -> u64 {
             0
         }
-        fn signals(&mut self) -> u32 {
-            0
+        fn signals(&mut self) -> SignalSet {
+            SignalSet::EMPTY
         }
-        fn write(&mut self, _: u32, _: &[u8]) -> Result<usize, Errno> {
-            unreachable!()
+        fn write(&mut self, _: u32, data: &[u8]) -> Result<usize, Errno> {
+            self.written.extend_from_slice(data);
+            Ok(data.len())
         }
         fn close(&mut self, _: u32) -> Result<(), Errno> {
             unreachable!()
@@ -324,7 +344,7 @@ mod tests {
     #[test]
     fn pending_read_waits_and_eagain_returns() {
         let mut m = Machine::new_for_test();
-        m.mem.stack = 0x1_0000..0x2_0000;
+        m.mem.set_stack(0x1_0000..0x2_0000);
         let mut host = Script {
             reads: [Ok(None), Err(EINTR), Err(EAGAIN), Ok(Some(2))].into(),
             ..Script::default()
@@ -335,7 +355,7 @@ mod tests {
             call(&mut m, &mut host, 3, read),
             (Some(Stop::NeedInput), 0, false, 0x1000)
         );
-        assert!(m.signals.waiting);
+        assert!(m.signals.is_waiting());
         // Interrupted without a signal to deliver: read again.
         assert_eq!(call(&mut m, &mut host, 3, read).3, 0x1000);
         // EAGAIN is the program's to see.
@@ -343,7 +363,7 @@ mod tests {
             call(&mut m, &mut host, 3, read),
             (None, EAGAIN, true, 0x1004)
         );
-        assert!(!m.signals.waiting);
+        assert!(!m.signals.is_waiting());
         assert_eq!(call(&mut m, &mut host, 3, read), (None, 2, false, 0x1004));
         let mut got = [0; 3];
         m.mem.read_bytes(0x1_8000, &mut got).unwrap();
@@ -351,9 +371,33 @@ mod tests {
     }
 
     #[test]
+    fn write_chunks_large_buffers_and_rejects_bogus_count() {
+        let mut m = Machine::new_for_test();
+        let len: u32 = 150_000; // > 64 KiB, spans multiple chunks
+        m.mem.map(0x10_0000, 0x10_0000 + len);
+        let payload: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+        m.mem.write_bytes(0x10_0000, &payload).unwrap();
+
+        let mut host = Script::default();
+        assert_eq!(
+            call(&mut m, &mut host, 4, [1, 0x10_0000, len]),
+            (None, len, false, 0x1004)
+        );
+        assert_eq!(host.written, payload);
+
+        // Unmapped address with u32::MAX length must EFAULT without OOMing.
+        let mut host = Script::default();
+        assert_eq!(
+            call(&mut m, &mut host, 4, [1, 0, u32::MAX]),
+            (None, EFAULT, true, 0x1004)
+        );
+        assert!(host.written.is_empty());
+    }
+
+    #[test]
     fn open_flags_are_decoded() {
         let mut m = Machine::new_for_test();
-        m.mem.stack = 0x1_0000..0x2_0000;
+        m.mem.set_stack(0x1_0000..0x2_0000);
         m.mem.write_bytes(0x1_8000, b"f\0").unwrap();
         let mut open = |flags| {
             let mut host = Script::default();

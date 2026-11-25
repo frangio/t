@@ -5,10 +5,13 @@ use std::fmt;
 
 use crate::memory::{Fault, Memory};
 
-pub const NWINDOWS: u32 = 8;
+const NWINDOWS: u32 = 8;
 // WIM is a u8 so that rotate_left and rotate_right move it by one window,
 // as the window underflow and overflow traps do.
 const _: () = assert!(NWINDOWS == u8::BITS);
+
+const FSR_FTT: u32 = 7 << 14;
+const INVALID_FP_REGISTER: u32 = 6;
 
 /// A trap that the emulated kernel does not handle by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,24 +34,24 @@ impl From<Fault> for Trap {
     }
 }
 
-pub struct Cpu {
-    pub pc: u32,
-    pub npc: u32,
+pub(crate) struct Cpu {
+    pub(crate) pc: u32,
+    pub(crate) npc: u32,
     /// Set by an annulling branch to skip its delay slot instruction.
-    pub annul: bool,
+    pub(crate) annul: bool,
     /// The globals, then each window's outs and locals. A window's ins are
     /// the next window's outs.
     regs: [u32; 8 + 16 * NWINDOWS as usize],
-    pub cwp: u32,
-    pub wim: u8,
+    cwp: u32,
+    wim: u8,
     // The integer condition codes, PSR.icc.
-    pub n: bool,
-    pub z: bool,
-    pub v: bool,
-    pub c: bool,
-    pub y: u32,
-    pub f: [u32; 32],
-    pub fsr: u32,
+    pub(crate) n: bool,
+    pub(crate) z: bool,
+    pub(crate) v: bool,
+    pub(crate) c: bool,
+    pub(crate) y: u32,
+    pub(crate) f: [u32; 32],
+    pub(crate) fsr: u32,
 }
 
 impl Default for Cpu {
@@ -81,33 +84,81 @@ fn index(cwp: u32, r: u32) -> usize {
 }
 
 impl Cpu {
-    pub fn get(&self, r: u32) -> u32 {
+    pub(crate) fn get(&self, r: u32) -> u32 {
         self.regs[index(self.cwp, r)]
     }
 
-    pub fn set(&mut self, r: u32, value: u32) {
+    pub(crate) fn set(&mut self, r: u32, value: u32) {
         if r != 0 {
             self.regs[index(self.cwp, r)] = value;
         }
     }
 
-    pub fn psr(&self) -> u32 {
+    pub(crate) fn advance(&mut self) {
+        self.pc = self.npc;
+        self.npc = self.npc.wrapping_add(4);
+    }
+
+    pub(crate) fn psr(&self) -> u32 {
         let icc =
             (self.n as u32) << 3 | (self.z as u32) << 2 | (self.v as u32) << 1 | self.c as u32;
         0x0400_0000 | icc << 20 | self.cwp
     }
 
+    pub(crate) fn set_icc_from_psr(&mut self, psr: u32) {
+        (self.n, self.z, self.v, self.c) = (
+            psr >> 23 & 1 != 0,
+            psr >> 22 & 1 != 0,
+            psr >> 21 & 1 != 0,
+            psr >> 20 & 1 != 0,
+        );
+    }
+
     /// Sets icc as most instructions that end in cc do: N and Z from the
     /// result, and V and C as given.
-    pub fn set_icc(&mut self, result: u32, v: bool, c: bool) {
+    pub(crate) fn set_icc(&mut self, result: u32, v: bool, c: bool) {
         self.n = result >> 31 != 0;
         self.z = result == 0;
         self.v = v;
         self.c = c;
     }
 
+    /// LDFSR: loads word into FSR, keeping ver, ftt and qne (always 0) and
+    /// reading the reserved and unused bits as zero.
+    pub(crate) fn set_fsr(&mut self, word: u32) {
+        self.fsr = word & 0xcfc0_0fff | self.fsr & 0x000f_c000;
+    }
+
+    /// Sets FSR.ftt and returns the resulting floating-point trap.
+    pub(crate) fn fp_exception(&mut self, ftt: u32) -> Trap {
+        self.fsr = self.fsr & !FSR_FTT | ftt << 14;
+        Trap::FpException
+    }
+
+    /// Reads the double-precision register pair starting at even register r,
+    /// or traps with INVALID_FP_REGISTER if r is odd.
+    pub(crate) fn f64_reg(&mut self, r: u32) -> Result<[u32; 2], Trap> {
+        if r & 1 != 0 {
+            return Err(self.fp_exception(INVALID_FP_REGISTER));
+        }
+        let r = r as usize;
+        Ok([self.f[r], self.f[r + 1]])
+    }
+
+    /// Writes the double-precision register pair starting at even register r,
+    /// or traps with INVALID_FP_REGISTER if r is odd.
+    pub(crate) fn set_f64_reg(&mut self, r: u32, words: [u32; 2]) -> Result<(), Trap> {
+        if r & 1 != 0 {
+            return Err(self.fp_exception(INVALID_FP_REGISTER));
+        }
+        let r = r as usize;
+        self.f[r] = words[0];
+        self.f[r + 1] = words[1];
+        Ok(())
+    }
+
     /// C.9 Branch on Integer Condition Instructions: eval_icc.
-    pub fn eval_icc(&self, cond: u32) -> bool {
+    pub(crate) fn eval_icc(&self, cond: u32) -> bool {
         let (n, z, v, c) = (self.n, self.z, self.v, self.c);
         match cond {
             0 => false,            // BN
@@ -130,7 +181,7 @@ impl Cpu {
     }
 
     /// C.9 Floating-Point Branch on Condition Instructions: eval_fcc.
-    pub fn eval_fcc(&self, cond: u32) -> bool {
+    pub(crate) fn eval_fcc(&self, cond: u32) -> bool {
         let fcc = self.fsr >> 10 & 3;
         let (e, l, g, u) = (fcc == 0, fcc == 1, fcc == 2, fcc == 3);
         match cond {
@@ -155,7 +206,7 @@ impl Cpu {
 
     /// Moves to the next window, as SAVE does, first spilling the oldest
     /// window to the stack if there is no free one.
-    pub fn save(&mut self, mem: &mut Memory) -> Result<(), Trap> {
+    pub(crate) fn save(&mut self, mem: &mut Memory) -> Result<(), Trap> {
         let new = (self.cwp + NWINDOWS - 1) % NWINDOWS;
         if self.wim & 1 << new != 0 {
             self.spill(mem, (new + NWINDOWS - 1) % NWINDOWS)?;
@@ -167,7 +218,7 @@ impl Cpu {
 
     /// Moves to the previous window, as RESTORE does, filling it from the
     /// stack if it was spilled.
-    pub fn restore(&mut self, mem: &Memory) -> Result<(), Trap> {
+    pub(crate) fn restore(&mut self, mem: &Memory) -> Result<(), Trap> {
         let new = (self.cwp + 1) % NWINDOWS;
         if self.wim & 1 << new != 0 {
             self.fill(mem, new)?;
@@ -179,7 +230,7 @@ impl Cpu {
 
     /// Spills every window but the current one, so that the whole stack is in
     /// memory, as the flush windows trap does.
-    pub fn flush_windows(&mut self, mem: &mut Memory) -> Result<(), Trap> {
+    pub(crate) fn flush_windows(&mut self, mem: &mut Memory) -> Result<(), Trap> {
         let mut w = (self.cwp + 1) % NWINDOWS;
         while self.wim & 1 << w == 0 {
             self.spill(mem, w)?;
@@ -247,7 +298,7 @@ mod tests {
 
     fn stack() -> Memory {
         let mut mem = Memory::default();
-        mem.stack = 0xf_0000..0x11_0000;
+        mem.set_stack(0xf_0000..0x11_0000);
         mem
     }
 
