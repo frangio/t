@@ -85,17 +85,17 @@ void *sbrk(ptrdiff_t increment)
 		brk = linux_syscall(LINUX_brk, 0, 0, 0, 0, 0);
 
 	unsigned long old = brk, new = old + increment;
+	if ((unsigned long)linux_syscall(LINUX_brk, new, 0, 0, 0, 0) != new) {
+		linux_check(-LINUX_ENOMEM);
+		return (void *)-1;
+	}
+	brk = new;
 	if (increment > 0) {
 		unsigned long start = old & ~(page - 1);
 		unsigned long end = (new + page - 1) & ~(page - 1);
-		if ((unsigned long)linux_syscall(LINUX_brk, new, 0, 0, 0, 0) != new) {
-			linux_check(-LINUX_ENOMEM);
-			return (void *)-1;
-		}
 		if (SYSCALL(LINUX_mprotect, start, end - start, 7 /* rwx */) < 0)
 			return (void *)-1;
 	}
-	brk = new;
 	return (void *)old;
 }
 
