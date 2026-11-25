@@ -1,5 +1,5 @@
 /*
- * SunOS functions that xt imports for features this port does not
+ * SunOS functions that T calls for features this port does not
  * support. They fail the way the SunOS versions report failure.
  */
 #include "sunos.h"

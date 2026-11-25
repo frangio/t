@@ -1,10 +1,10 @@
 /*
  * Memory layout of t.elf.
  *
- * xt's text and data (section .xt, from the xt.S that tools/aout.py
- * generates) go at 0x2000, where SunOS loads every SPARC ZMAGIC file. The
- * runtime follows, and the heap (sbrk) starts after the runtime, as it did
- * on SunOS.
+ * The T image (section .xt, from the image.S that tools/omagic.py
+ * generates) goes at 0x2000, where SunOS loaded every SPARC ZMAGIC file.
+ * The runtime follows, and the heap (sbrk) starts after the runtime, as it
+ * did on SunOS.
  */
 ENTRY(_start)
 
@@ -18,7 +18,6 @@ PHDRS
 SECTIONS
 {
 	.xt 0x2000 : { KEEP(*(.xt)) } :xt
-	.xt.bss (NOLOAD) : { KEEP(*(.xt.bss)) } :xt
 
 	. = ALIGN(0x1000);
 	.text : { *(.text .text.*) } :text

@@ -1,7 +1,8 @@
 /*
- * sys_errlist: the message for each errno value. xt indexes it directly
- * with errno, so every value Linux can return must have an entry. Values
- * 1 to 90 are SunOS's (and Linux/SPARC's) with the usual BSD wording.
+ * sys_errlist: the message for each errno value. get_unix_error_msg, in
+ * sparcassist.c, indexes it directly with errno, so every value Linux can
+ * return must have an entry. Values 1 to 90 are SunOS's (and
+ * Linux/SPARC's) with the usual BSD wording.
  */
 #include "sunos.h"
 

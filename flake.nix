@@ -10,26 +10,42 @@
       pkgs = nixpkgs.legacyPackages.${system};
       sparc = import ./nix/sparc.nix { inherit pkgs; };
 
-      # The SPARC binaries from MIT's archive of the T 3.1 distribution.
-      sparc-tar = pkgs.fetchurl {
-        url = "https://groups.csail.mit.edu/mac/ftpdir/t3.1/sparc.tar.Z";
-        sha256 = "beefd3f71a61593bf513939fe30ffb045e778120fde558be7ef3dd9f7b156dba";
-      };
+      # From MIT's archive of the T 3.1 distribution, or the Internet
+      # Archive's copy of it: the SPARC binaries and the sources they were
+      # built from.
+      t31 =
+        file: sha256:
+        pkgs.fetchurl {
+          urls = [
+            "https://groups.csail.mit.edu/mac/ftpdir/t3.1/${file}"
+            "https://web.archive.org/web/20210501id_/http://groups.csail.mit.edu/mac/ftpdir/t3.1/${file}"
+          ];
+          inherit sha256;
+        };
+      sparc-tar = t31 "sparc.tar.Z" "beefd3f71a61593bf513939fe30ffb045e778120fde558be7ef3dd9f7b156dba";
+      sources-tar = t31 "risc_sources.tar.Z" "1766834694ca62f78d1ff2dfc6ca3fdad1faabd226734649e0ef8395bb2dc264";
 
-      # t.elf: the SPARC T executable (xt) linked with the runtime, built
-      # with the SPARC package set.
+      # The T image, compiled from the sources on SunOS in QEMU.
+      t-image = import ./nix/sunos.nix { inherit pkgs sparc-tar sources-tar; };
+
+      # t.elf: the T image linked with the runtime, built with the SPARC
+      # package set.
       t-elf = sparc.stdenv.mkDerivation {
         pname = "t-elf";
         version = "3.1";
 
         src = pkgs.lib.fileset.toSource {
           root = ./.;
-          fileset = pkgs.lib.fileset.unions [ ./Makefile ./runtime ./tools ];
+          fileset = pkgs.lib.fileset.unions [ ./Makefile ./runtime ./tools/omagic.py ];
         };
 
         nativeBuildInputs = [ pkgs.python3 ];
 
+        # Only used to build.
+        disallowedRequisites = [ sparc-tar t-image ];
+
         env = {
+          T_IMAGE = "${t-image}/t.o";
           SPARC_TAR = sparc-tar;
           # The clang wrapper adds -rtlib=compiler-rt to compile-only commands too.
           NIX_CFLAGS_COMPILE = "-Wno-unused-command-line-argument";
@@ -127,7 +143,7 @@
     in
     {
       packages.${system} = {
-        inherit t-elf t emulator web-wasm web;
+        inherit t-image t-elf t emulator web-wasm web;
         default = t;
       };
 

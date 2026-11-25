@@ -1,10 +1,6 @@
 /*
- * The parts of SunOS <stdio.h> that were compiled into xt.
- *
- * Most of xt's I/O goes through read and write, and its printf and sprintf
- * calls are served by newlib's. Two things differ: getchar() is a macro
- * that reads SunOS FILE fields directly, and SunOS scanf spelled some
- * conversions differently from C99.
+ * sscanf as T calls it: SunOS scanf spelled some conversions differently
+ * from C99.
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -12,39 +8,6 @@
 #include <unistd.h>
 
 #include "sunos.h"
-
-/*
- * stdin, stdout and stderr. A count of zero sends every getchar() to
- * sunos_filbuf, so these need no buffers of their own.
- */
-struct sunos_iobuf sunos_iob[3] = {
-	{ .file = 0 },
-	{ .file = 1 },
-	{ .file = 2 },
-};
-
-enum { SUNOS_IOEOF = 020, SUNOS_IOERR = 040 };
-
-/*
- * _filbuf(3): refill f and return its next character, or EOF with the
- * flag that SunOS's feof() or ferror() macros test.
- */
-int sunos_filbuf(struct sunos_iobuf *f)
-{
-	unsigned char c;
-
-	f->cnt = 0;
-	switch (read(f->file, &c, 1)) {
-	case 1:
-		return c;
-	case 0:
-		f->flag |= SUNOS_IOEOF;
-		return EOF;
-	default:
-		f->flag |= SUNOS_IOERR;
-		return EOF;
-	}
-}
 
 /*
  * Rewrite a SunOS scanf format in C99 terms: SunOS took %D, %O, %X, %E,

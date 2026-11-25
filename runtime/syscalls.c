@@ -1,5 +1,5 @@
 /*
- * System calls, on top of Linux: first those xt imports, whose SunOS
+ * System calls, on top of Linux: first those T calls, whose SunOS
  * versions map onto Linux/SPARC ones almost unchanged (the call numbers,
  * open flags, errno values and struct stat layout are the same), then the
  * ones only newlib needs. read and write are in linux.S.

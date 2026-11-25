@@ -1,0 +1,75 @@
+Changes to T 3.1's sources (risc_sources.tar.Z), applied before the build.
+
+The SPARC binary in the distribution was built from slightly newer sources
+than these: it reports edit 13 and checks for waiting input with ioctl.
+- tsystem.t: make the rebuilt system edit 13, so tfix13.t applies.
+- unix_vmport.t: give MAYBE-READ-CHAR (and so CHAR-READY?) an answer
+  without blocking, with ioctl FIONREAD, as the binary does.
+- port_op.t: CHAR-READY? passed UNREAD-CHAR an extra argument.
+
+diff --git a/sys/port_op.t b/sys/port_op.t
+index 8f8aa3d..77ea874 100644
+--- a/sys/port_op.t
++++ b/sys/port_op.t
+@@ -66,7 +66,7 @@
+ (define-operation (char-ready? port)
+   (let ((val (maybe-read-char port)))
+     (cond (val
+-           (unread-char port val)
++           (unread-char port)
+            t)
+           (else nil))))
+ 
+diff --git a/sys/tsystem.t b/sys/tsystem.t
+index dd57948..4df4494 100644
+--- a/sys/tsystem.t
++++ b/sys/tsystem.t
+@@ -73,7 +73,9 @@
+   (initialize-repl))
+ 
+ (define t-system
+-  (create-system 't (fx/ version-number 10) (fx-rem version-number 10) 10
++  ;; load-and-suspend-system adds 1 to the edit, which makes 13, the edit of
++;; the distributed SPARC binary, so its fix file, tfix13.t, still applies.
++  (create-system 't (fx/ version-number 10) (fx-rem version-number 10) 12
+                  initialize-t-system
+                  re-initialize-t-system
+                  (lambda (system)
+diff --git a/sys/unix_vmport.t b/sys/unix_vmport.t
+index dfcd492..7d7776c 100644
+--- a/sys/unix_vmport.t
++++ b/sys/unix_vmport.t
+@@ -28,8 +28,32 @@
+ 
+ ;;; Input
+ 
++;;; BLOCK? is true when the caller only wants input that is already waiting
++;;; (MAYBE-READ-CHAR); then return false unless read would not block.
++
+ (define (%VM-READ-BUFFER IOB BLOCK?)
+-  (ignore block?)
++  (if (and block? (fx= (unix-chars-waiting (iob-channel iob)) 0))
++      '#f
++      (%vm-read-buffer-1 iob)))
++
++;;; FIONREAD, _IOR('f', 127, int), is too big for a fixnum, so ioctl gets
++;;; the address of the request.
++
++(define (unix-chars-waiting channel)
++  (let ((request (make-bytev 4))
++        (count (make-bytev 4)))
++    (set (mref-16-u request 0) #x4004)
++    (set (mref-16-u request 2) #x667f)
++    (set (mref-integer count 0) 0)
++    (unix-ioctl channel request count)
++    (mref-integer count 0)))
++
++(define-foreign unix-ioctl ("ioctl" (in rep/integer)
++                                  (in rep/extend)
++                                  (in rep/extend))
++                rep/integer)
++
++(define (%VM-READ-BUFFER-1 IOB)
+   (let ((length (unix-read (iob-channel iob)
+                            (iob-buffer  iob)
+                            (max-buffer-length iob))))

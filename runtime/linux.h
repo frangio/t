@@ -46,7 +46,7 @@ long linux_syscall(long n, long a, long b, long c, long d, long e);
 
 /*
  * Turn a Linux result (-errno on failure) into the C convention. The error
- * goes to newlib's errno and to the SunOS one that xt reads (syscalls.c).
+ * goes to newlib's errno and to the SunOS one that sunos_* functions set (syscalls.c).
  */
 long linux_check(long result);
 
