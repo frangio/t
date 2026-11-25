@@ -23,13 +23,27 @@ struct sunos_iobuf sunos_iob[3] = {
 	{ .file = 2 },
 };
 
-/* _filbuf(3): refill f and return its next character, or EOF. */
+enum { SUNOS_IOEOF = 020, SUNOS_IOERR = 040 };
+
+/*
+ * _filbuf(3): refill f and return its next character, or EOF with the
+ * flag that SunOS's feof() or ferror() macros test.
+ */
 int sunos_filbuf(struct sunos_iobuf *f)
 {
 	unsigned char c;
 
 	f->cnt = 0;
-	return read(f->file, &c, 1) == 1 ? c : EOF;
+	switch (read(f->file, &c, 1)) {
+	case 1:
+		return c;
+	case 0:
+		f->flag |= SUNOS_IOEOF;
+		return EOF;
+	default:
+		f->flag |= SUNOS_IOERR;
+		return EOF;
+	}
 }
 
 /*
