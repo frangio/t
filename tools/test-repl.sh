@@ -1,8 +1,9 @@
 #!/bin/sh
-# Check that T evaluates, compiles and loads, and survives garbage
-# collection.
+# Check that T evaluates, compiles and loads, survives garbage collection,
+# and exits at the end of its input.
 #
-#   test-repl.sh COMMAND...    COMMAND runs T, such as `qemu-sparc t.elf`
+#   test-repl.sh COMMAND...    COMMAND runs T, such as `qemu-sparc t.elf`,
+#                              with TSYSTEM set to the tsystem directory
 set -eu
 
 dir=$(mktemp -d)
@@ -16,7 +17,7 @@ cat > hello.t <<'END'
 END
 
 # The garbage collector runs while BUILD makes its lists.
-"$@" > out <<'END'
+timeout 600 "$@" > out <<'END' || { cat out; echo 'T did not exit at end of input'; exit 1; }
 (+ 1 2)
 (expt 2 100)
 (sqrt 2.0)
@@ -26,7 +27,6 @@ END
 (sum-sq 100)
 (define (build n) (do ((i 0 (+ i 1)) (l '() (cons i l))) ((= i n) l)))
 (list (length (build 300000)) (length (build 300000)))
-(exit)
 END
 cat out
 

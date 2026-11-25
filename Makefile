@@ -42,7 +42,7 @@ build:
 	mkdir -p $@
 
 check: build/t.elf
-	sh tools/test-repl.sh qemu-sparc $(abspath build/t.elf)
+	TSYSTEM=$(abspath tsystem) sh tools/test-repl.sh qemu-sparc $(abspath build/t.elf)
 
 clean:
 	rm -rf build

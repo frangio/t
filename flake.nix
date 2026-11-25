@@ -42,8 +42,10 @@
         '';
       };
 
-      # T: t.elf run under QEMU's SPARC user mode emulator.
+      # T: t.elf run under QEMU's SPARC user mode emulator, with T's
+      # startup fixes in TSYSTEM.
       t = pkgs.writeShellScriptBin "t" ''
+        export TSYSTEM=${./tsystem}
         exec ${pkgs.qemu-user}/bin/qemu-sparc ${t-elf}/t.elf "$@"
       '';
     in
