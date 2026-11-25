@@ -8,17 +8,7 @@ import init, { Session } from "./t_web.js";
 const storage = localStorage;
 const prefix = "t-file:";
 
-// Base64, since Web Storage holds only strings.
-function encode(bytes) {
-  let text = "";
-  for (let i = 0; i < bytes.length; i += 0x8000)
-    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(text);
-}
-const decode = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
-
-const storedPaths = () =>
-  Array.from({ length: storage.length }, (_, i) => storage.key(i)).filter((key) => key.startsWith(prefix));
+const storedPaths = () => Object.keys(storage).filter((key) => key.startsWith(prefix));
 
 document.getElementById("clear").onclick = (event) => {
   event.preventDefault();
@@ -38,7 +28,7 @@ const load = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer(
 await init();
 const session = new Session(await load("t.elf"));
 session.add_file("/tsystem/tfix13.t", await load("tfix13.t"));
-for (const key of storedPaths()) session.add_file(key.slice(prefix.length), decode(storage.getItem(key)));
+for (const key of storedPaths()) session.add_file(key.slice(prefix.length), Uint8Array.fromBase64(storage.getItem(key)));
 
 let state;
 function run() {
@@ -55,7 +45,7 @@ function save(paths) {
     const data = session.file(path);
     try {
       if (data === undefined) storage.removeItem(prefix + path);
-      else storage.setItem(prefix + path, encode(data));
+      else storage.setItem(prefix + path, data.toBase64());
     } catch {
       term.write(`\n[no room to save ${path}]\n`);
     }

@@ -8,10 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use emulator::{Errno, Host, Machine, SIGINT, Stat, Stop, errno::*};
 use wasm_bindgen::prelude::*;
 
-const PROGRAM: &str = "/bin/t";
 const HOME: &str = "/home/t";
-/// Where T looks for tfix13.t, which the page provides.
-const TSYSTEM: &str = "/tsystem";
 
 #[wasm_bindgen]
 extern "C" {
@@ -325,10 +322,8 @@ impl Session {
     /// with TSYSTEM set to /tsystem, where tfix13.t should be added.
     #[wasm_bindgen(constructor)]
     pub fn new(image: Vec<u8>) -> Result<Session, JsError> {
-        let env = [format!("HOME={HOME}"), format!("TSYSTEM={TSYSTEM}")];
-        let envp = env.each_ref().map(|e| e.as_bytes());
-        let machine =
-            Machine::new(&image, &[PROGRAM.as_bytes()], &envp).map_err(|e| JsError::new(&e))?;
+        let envp: &[&[u8]] = &[b"HOME=/home/t", b"TSYSTEM=/tsystem"];
+        let machine = Machine::new(&image, &[b"/bin/t"], envp).map_err(|e| JsError::new(&e))?;
         let mut host = Browser {
             files: BTreeMap::new(),
             fds: vec![Some(Fd::Terminal), Some(Fd::Terminal), Some(Fd::Terminal)],
@@ -340,7 +335,9 @@ impl Session {
             changed: BTreeSet::new(),
             clock: 0,
         };
-        host.add(PROGRAM.to_string(), image);
+        // T only looks for its own executable, so that it need not complain
+        // it cannot find its full path name.
+        host.add("/bin/t".into(), Vec::new());
         Ok(Session { machine, host })
     }
 
