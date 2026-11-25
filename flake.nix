@@ -50,6 +50,50 @@
         cargoLock.lockFile = ./emulator/Cargo.lock;
       };
 
+      # The terminal widget for the web page.
+      xterm = pkgs.fetchzip {
+        url = "https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz";
+        hash = "sha256-zvXw/gCBNx2oHI7qQTVrFJs4ulvNdduRgk+c+RIgsoE=";
+      };
+      xterm-addon-fit = pkgs.fetchzip {
+        url = "https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-0.11.0.tgz";
+        hash = "sha256-W7UvELD7qWafLVdLSCK8/ijEgf8eltSqIf4u2ze8fhM=";
+      };
+
+      # T in a web page: the emulator compiled to WebAssembly, and t.elf, as
+      # a directory to serve.
+      web = pkgs.stdenv.mkDerivation {
+        pname = "t-web";
+        version = "3.1";
+        src = ./emulator;
+        cargoRoot = "web";
+        cargoDeps = pkgs.rustPlatform.importCargoLock { lockFile = ./emulator/web/Cargo.lock; };
+        nativeBuildInputs = [
+          pkgs.rustPlatform.cargoSetupHook
+          pkgs.cargo
+          pkgs.rustc
+          pkgs.lld
+          pkgs.wasm-bindgen-cli_0_2_121
+        ];
+
+        buildPhase = ''
+          runHook preBuild
+          cd web
+          cargo build --release --frozen --target wasm32-unknown-unknown
+          runHook postBuild
+        '';
+
+        installPhase = ''
+          runHook preInstall
+          wasm-bindgen --target web --no-typescript --out-dir $out \
+            target/wasm32-unknown-unknown/release/t_web.wasm
+          install -m644 -t $out index.html main.js ${t-elf}/t.elf \
+            ${xterm}/css/xterm.css ${xterm}/lib/xterm.mjs ${xterm-addon-fit}/lib/addon-fit.mjs
+          install -m644 ${./tsystem/tfix13.t} $out/tfix13.t
+          runHook postInstall
+        '';
+      };
+
       # T: t.elf run under QEMU's SPARC user mode emulator, with T's
       # startup fixes in TSYSTEM.
       t = pkgs.writeShellScriptBin "t" ''
@@ -59,7 +103,7 @@
     in
     {
       packages.${system} = {
-        inherit t-elf t emulator;
+        inherit t-elf t emulator web;
         default = t;
       };
 
