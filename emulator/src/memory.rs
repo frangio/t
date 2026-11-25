@@ -15,6 +15,8 @@ pub struct Fault;
 
 pub struct Memory {
     pages: Vec<Option<Box<Page>>>,
+    /// From the end of the loaded segments to the end that brk(2) set,
+    /// which may be within a page.
     pub heap: Range<u32>,
     pub stack: Range<u32>,
 }
@@ -35,7 +37,8 @@ fn offset(addr: u32) -> usize {
 
 impl Memory {
     fn zero_filled(&self, addr: u32) -> bool {
-        self.heap.contains(&addr) || self.stack.contains(&addr)
+        (self.heap.start..self.heap.end.next_multiple_of(PAGE_SIZE)).contains(&addr)
+            || self.stack.contains(&addr)
     }
 
     fn page_mut(&mut self, addr: u32) -> Result<&mut Page, Fault> {
@@ -84,6 +87,26 @@ impl Memory {
 
     pub fn write_u32(&mut self, addr: u32, value: u32) -> Result<(), Fault> {
         self.write(addr, value.to_be_bytes())
+    }
+
+    /// Reads N words at addr, which need not be aligned, as a program's
+    /// pointers to system calls need not be.
+    pub fn read_words<const N: usize>(&self, addr: u32) -> Result<[u32; N], Fault> {
+        let mut words = [0; N];
+        for (i, word) in words.iter_mut().enumerate() {
+            let mut bytes = [0; 4];
+            self.read_bytes(addr.wrapping_add(4 * i as u32), &mut bytes)?;
+            *word = u32::from_be_bytes(bytes);
+        }
+        Ok(words)
+    }
+
+    /// Writes words at addr, which need not be aligned.
+    pub fn write_words(&mut self, addr: u32, words: &[u32]) -> Result<(), Fault> {
+        for (i, word) in words.iter().enumerate() {
+            self.write_bytes(addr.wrapping_add(4 * i as u32), &word.to_be_bytes())?;
+        }
+        Ok(())
     }
 
     pub fn read_bytes(&self, addr: u32, buf: &mut [u8]) -> Result<(), Fault> {

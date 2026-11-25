@@ -79,7 +79,6 @@ pub(crate) struct Signals {
 // and rwin_save. The struct siginfo_fpu that fpu_save points to follows.
 const REGS: u32 = 96;
 const MASK: u32 = 176;
-const FPU_SAVE: u32 = 180;
 const INSNS: u32 = 184;
 const FPU: u32 = 208;
 const FRAME_SIZE: u32 = FPU + 264;
@@ -176,28 +175,16 @@ impl Machine {
 
         let sf = (cpu.get(14).wrapping_sub(FRAME_SIZE)) & !15;
         let mem = &mut self.mem;
-        let mut put = |offset: u32, value: u32| mem.write_u32(sf + offset, value);
-        for r in 0..16 {
-            put(4 * r, cpu.get(16 + r))?; // the window's locals and ins
-        }
-        for (i, value) in [cpu.psr(), cpu.pc, cpu.npc, cpu.y].into_iter().enumerate() {
-            put(REGS + 4 * i as u32, value)?;
-        }
-        for r in 0..16 {
-            put(REGS + 16 + 4 * r, cpu.get(r))?; // the globals and outs
-        }
-        put(MASK, self.signals.blocked)?;
-        put(FPU_SAVE, sf + FPU)?;
-        put(INSNS, 0x8210_2000 | 216)?; // mov 216, %g1 (sigreturn)
-        put(INSNS + 4, 0x91d0_2010)?; // ta 0x10
-        for offset in [192, 196, 200] {
-            put(offset, 0)?; // extramask, extra_size, rwin_save
-        }
-        for (i, &f) in cpu.f.iter().enumerate() {
-            put(FPU + 4 * i as u32, f)?;
-        }
-        put(FPU + 128, cpu.fsr)?;
-        put(FPU + 132, 0)?; // si_fpqdepth
+        let regs = |base: u32| -> [u32; 16] { std::array::from_fn(|r| cpu.get(base + r as u32)) };
+        mem.write_words(sf, &regs(16))?; // the window's locals and ins
+        mem.write_words(sf + REGS, &[cpu.psr(), cpu.pc, cpu.npc, cpu.y])?;
+        mem.write_words(sf + REGS + 16, &regs(0))?; // the globals and outs
+        mem.write_words(sf + MASK, &[self.signals.blocked, sf + FPU])?; // si_mask, fpu_save
+        // mov 216, %g1 (sigreturn); ta 0x10
+        mem.write_words(sf + INSNS, &[0x8210_2000 | 216, 0x91d0_2010])?;
+        mem.write_words(sf + INSNS + 8, &[0; 3])?; // extramask, extra_size, rwin_save
+        mem.write_words(sf + FPU, &cpu.f)?;
+        mem.write_words(sf + FPU + 128, &[cpu.fsr, 0])?; // si_fpqdepth
 
         cpu.set(14, sf);
         cpu.set(8, sig);
@@ -219,25 +206,23 @@ impl Machine {
     /// sigreturn(2): restores the state saved in the signal frame at %sp.
     pub(crate) fn sigreturn(&mut self) -> Result<(), Trap> {
         let sf = self.cpu.get(14);
-        let get = |offset: u32| self.mem.read_u32(sf.wrapping_add(offset));
-        let (pc, npc, sp) = (get(REGS + 4)?, get(REGS + 8)?, get(REGS + 16 + 4 * 14)?);
-        if sf & 15 != 0 || sp & 7 != 0 || (pc | npc) & 3 != 0 || get(200)? != 0 {
+        if sf & 15 != 0 {
             return Err(Trap::DataAccessException);
         }
-        let psr = get(REGS)?;
-        let (y, mask, fpu_save) = (get(REGS + 12)?, get(MASK)?, get(FPU_SAVE)?);
-        let mut regs = [0; 16];
-        for (r, value) in regs.iter_mut().enumerate() {
-            *value = get(REGS + 16 + 4 * r as u32)?;
+        let mem = &self.mem;
+        let at = |offset: u32| sf.wrapping_add(offset);
+        let [psr, pc, npc, y] = mem.read_words(at(REGS))?;
+        let regs: [u32; 16] = mem.read_words(at(REGS + 16))?;
+        let [mask, fpu_save] = mem.read_words(at(MASK))?;
+        let [rwin_save] = mem.read_words(at(INSNS + 16))?;
+        if regs[14] & 7 != 0 || (pc | npc) & 3 != 0 || fpu_save & 3 != 0 || rwin_save != 0 {
+            return Err(Trap::DataAccessException);
         }
-        let mut f = self.cpu.f;
-        let mut fsr = self.cpu.fsr;
+        let (mut f, mut fsr) = (self.cpu.f, self.cpu.fsr);
         if fpu_save != 0 {
-            let fpu = |offset: u32| self.mem.read_u32(fpu_save.wrapping_add(offset));
-            for (i, value) in f.iter_mut().enumerate() {
-                *value = fpu(4 * i as u32)?;
-            }
-            fsr = fpu::load_fsr(fsr, fpu(128)?);
+            f = mem.read_words(fpu_save)?;
+            let [saved_fsr] = mem.read_words(fpu_save.wrapping_add(128))?;
+            fsr = fpu::load_fsr(fsr, saved_fsr);
         }
 
         let cpu = &mut self.cpu;
@@ -272,11 +257,11 @@ impl Machine {
         }
         let old = self.signals.actions[sig as usize - 1];
         if act != 0 {
-            let get = |offset: u32| self.mem.read_u32(act.wrapping_add(offset));
+            let [handler, flags, _, mask] = self.mem.read_words(act)?;
             let new = Action {
-                handler: get(0)?,
-                flags: get(4)?,
-                mask: get(12)?,
+                handler,
+                flags,
+                mask,
             };
             self.signals.actions[sig as usize - 1] = new;
             if new.handler == SIG_IGN
@@ -286,12 +271,8 @@ impl Machine {
             }
         }
         if oact != 0 {
-            for (i, value) in [old.handler, old.flags, 0, old.mask, 0]
-                .into_iter()
-                .enumerate()
-            {
-                self.mem.write_u32(oact.wrapping_add(4 * i as u32), value)?;
-            }
+            self.mem
+                .write_words(oact, &[old.handler, old.flags, 0, old.mask, 0])?;
         }
         Ok(0)
     }
@@ -309,7 +290,8 @@ impl Machine {
         }
         let old = self.signals.blocked;
         if set != 0 {
-            let set = self.mem.read_u32(set)? & !UNBLOCKABLE;
+            let [set] = self.mem.read_words(set)?;
+            let set = set & !UNBLOCKABLE;
             self.signals.blocked = match how {
                 1 => old | set,
                 2 => old & !set,
@@ -318,8 +300,7 @@ impl Machine {
             };
         }
         if oset != 0 {
-            self.mem.write_u32(oset, old)?;
-            self.mem.write_u32(oset.wrapping_add(4), 0)?;
+            self.mem.write_words(oset, &[old, 0])?;
         }
         Ok(0)
     }
@@ -345,12 +326,13 @@ impl Machine {
         let (now, timer) = self.timer(host, which)?;
         let value = timer.deadline.map_or(0, |d| d.saturating_sub(now));
         let interval = timer.interval;
-        for (i, us) in [interval, value].into_iter().enumerate() {
-            let at = addr.wrapping_add(8 * i as u32);
-            self.mem.write_u32(at, (us / 1_000_000) as u32)?;
-            self.mem
-                .write_u32(at.wrapping_add(4), (us % 1_000_000) as u32)?;
-        }
+        let itimerval = [
+            interval / 1_000_000,
+            interval % 1_000_000,
+            value / 1_000_000,
+            value % 1_000_000,
+        ];
+        self.mem.write_words(addr, &itimerval.map(|x| x as u32))?;
         Ok(0)
     }
 
@@ -362,18 +344,14 @@ impl Machine {
         new: u32,
         old: u32,
     ) -> Result<u32, Errno> {
-        let mut us = [0; 2];
-        for (i, us) in us.iter_mut().enumerate() {
-            let at = new.wrapping_add(8 * i as u32);
-            let (s, u) = (
-                self.mem.read_u32(at)?,
-                self.mem.read_u32(at.wrapping_add(4))?,
-            );
-            if u >= 1_000_000 {
-                return Err(EINVAL);
-            }
-            *us = s as u64 * 1_000_000 + u as u64;
+        let [interval_s, interval_us, value_s, value_us] = self.mem.read_words(new)?;
+        if interval_us >= 1_000_000 || value_us >= 1_000_000 {
+            return Err(EINVAL);
         }
+        let us = [
+            interval_s as u64 * 1_000_000 + interval_us as u64,
+            value_s as u64 * 1_000_000 + value_us as u64,
+        ];
         if old != 0 {
             self.getitimer(host, which, old)?;
         }
@@ -456,6 +434,22 @@ mod tests {
             (0x1234, 0x1_8008, true)
         );
         assert_eq!(m.signals.blocked, 0);
+    }
+
+    /// Unaligned pointers that cross into the next page, which Memory's
+    /// word accesses cannot make.
+    #[test]
+    fn unaligned_pointers_across_a_page() {
+        let mut m = machine();
+        m.mem.write_u32(0x1_8ffc, 0).unwrap(); // map the page at 0x18000
+        m.signals.blocked = 0x1234_5678;
+        assert_eq!(m.sigprocmask(1, 0, 0x1_8ffe, 8), Ok(0));
+        let mut oset = [0; 8];
+        m.mem.read_bytes(0x1_8ffe, &mut oset).unwrap();
+        assert_eq!(oset, [0x12, 0x34, 0x56, 0x78, 0, 0, 0, 0]);
+        // A frame whose saved pc is at 0x18ffe.
+        m.cpu.set(14, 0x1_8ffe - 100);
+        assert_eq!(m.sigreturn(), Err(Trap::DataAccessException));
     }
 
     #[test]

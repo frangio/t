@@ -6,6 +6,9 @@ use std::fmt;
 use crate::memory::{Fault, Memory};
 
 pub const NWINDOWS: u32 = 8;
+// WIM is a u8 so that rotate_left and rotate_right move it by one window,
+// as the window underflow and overflow traps do.
+const _: () = assert!(NWINDOWS == u8::BITS);
 
 /// A trap that the emulated kernel does not handle by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +40,7 @@ pub struct Cpu {
     /// the next window's outs.
     regs: [u32; 8 + 16 * NWINDOWS as usize],
     pub cwp: u32,
-    pub wim: u32,
+    pub wim: u8,
     // The integer condition codes, PSR.icc.
     pub n: bool,
     pub z: bool,
@@ -94,6 +97,15 @@ impl Cpu {
         0x0400_0000 | icc << 20 | self.cwp
     }
 
+    /// Sets icc as most instructions that end in cc do: N and Z from the
+    /// result, and V and C as given.
+    pub fn set_icc(&mut self, result: u32, v: bool, c: bool) {
+        self.n = result >> 31 != 0;
+        self.z = result == 0;
+        self.v = v;
+        self.c = c;
+    }
+
     /// C.9 Branch on Integer Condition Instructions: eval_icc.
     pub fn eval_icc(&self, cond: u32) -> bool {
         let (n, z, v, c) = (self.n, self.z, self.v, self.c);
@@ -147,7 +159,7 @@ impl Cpu {
         let new = (self.cwp + NWINDOWS - 1) % NWINDOWS;
         if self.wim & 1 << new != 0 {
             self.spill(mem, (new + NWINDOWS - 1) % NWINDOWS)?;
-            self.wim = rotate(self.wim, NWINDOWS - 1);
+            self.wim = self.wim.rotate_right(1);
         }
         self.cwp = new;
         Ok(())
@@ -159,7 +171,7 @@ impl Cpu {
         let new = (self.cwp + 1) % NWINDOWS;
         if self.wim & 1 << new != 0 {
             self.fill(mem, new)?;
-            self.wim = rotate(self.wim, 1);
+            self.wim = self.wim.rotate_left(1);
         }
         self.cwp = new;
         Ok(())
@@ -201,11 +213,6 @@ impl Cpu {
         }
         Ok(())
     }
-}
-
-/// Rotates the window invalid mask left by n windows.
-fn rotate(wim: u32, n: u32) -> u32 {
-    (wim << n | wim >> (NWINDOWS - n)) & ((1 << NWINDOWS) - 1)
 }
 
 /// The format of qemu's `-d cpu` log, so that traces can be compared.

@@ -2,7 +2,6 @@
 //! arguments in %o0 to %o5, and the result in %o0, or the error number with
 //! the carry flag set. They are the ones in runtime/linux.h.
 
-use crate::elf::{STACK_SIZE, STACK_TOP};
 use crate::memory::{Fault, PAGE_SIZE};
 use crate::{Machine, Stop};
 
@@ -150,7 +149,7 @@ impl Machine {
             // ioctl: T only asks FIONREAD, for char-ready?.
             54 if b == FIONREAD => host
                 .readable(a)
-                .and_then(|n| Ok(self.mem.write_u32(c, n).map(|()| 0)?)),
+                .and_then(|n| Ok(self.mem.write_words(c, &[n]).map(|()| 0)?)),
             54 => Err(ENOTTY),
             74 => Ok(0), // mprotect: memory is not protected
             83 => self.setitimer(host, a, b, c),
@@ -188,17 +187,18 @@ impl Machine {
     /// brk(2): moves the end of the heap to end, unless that is below its
     /// start or reaches the stack, and returns the end.
     fn set_brk(&mut self, end: u32) -> u32 {
-        if end >= self.brk_start && end <= STACK_TOP - STACK_SIZE {
+        let heap = &mut self.mem.heap;
+        if end >= heap.start && end <= self.mem.stack.start {
+            let old_end = std::mem::replace(&mut heap.end, end);
             // Freed pages read as zeros when the heap grows again.
-            self.mem.unmap(end, self.brk.next_multiple_of(PAGE_SIZE));
-            self.mem.heap.end = end.next_multiple_of(PAGE_SIZE);
-            self.brk = end;
+            self.mem.unmap(end, old_end.next_multiple_of(PAGE_SIZE));
         }
-        self.brk
+        self.mem.heap.end
     }
 
+    /// Writes st at addr, which need not be aligned.
     fn write_stat(&mut self, addr: u32, st: &Stat) -> Result<(), Fault> {
-        self.mem.write_bytes(addr, &[0; 64])?;
+        let mut buf = [0; 64];
         for (offset, value) in [
             (0, st.dev),
             (8, st.mode),
@@ -207,7 +207,7 @@ impl Machine {
             (14, st.gid),
             (16, st.rdev),
         ] {
-            self.mem.write_u16(addr + offset, value as u16)?;
+            buf[offset..][..2].copy_from_slice(&(value as u16).to_be_bytes());
         }
         for (offset, value) in [
             (4, st.ino),
@@ -218,8 +218,8 @@ impl Machine {
             (48, st.blksize),
             (52, st.blocks),
         ] {
-            self.mem.write_u32(addr + offset, value)?;
+            buf[offset..][..4].copy_from_slice(&value.to_be_bytes());
         }
-        Ok(())
+        self.mem.write_bytes(addr, &buf)
     }
 }

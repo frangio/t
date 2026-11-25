@@ -20,9 +20,6 @@ pub use signal::SIGINT;
 pub struct Machine {
     pub cpu: Cpu,
     pub mem: Memory,
-    /// The initial and current ends of the heap, as brk(2) sees them.
-    brk_start: u32,
-    brk: u32,
     signals: signal::Signals,
 }
 
@@ -44,7 +41,7 @@ impl Machine {
     /// Loads a static ELF executable and sets up its stack as Linux does.
     pub fn new(image: &[u8], argv: &[&[u8]], envp: &[&[u8]]) -> Result<Machine, String> {
         let mut mem = Memory::default();
-        let elf::Loaded { entry, sp, brk } = elf::load(&mut mem, image, argv, envp)?;
+        let elf::Loaded { entry, sp } = elf::load(&mut mem, image, argv, envp)?;
         let mut cpu = Cpu::default();
         cpu.pc = entry;
         cpu.npc = entry + 4;
@@ -52,8 +49,6 @@ impl Machine {
         Ok(Machine {
             cpu,
             mem,
-            brk_start: brk,
-            brk,
             signals: Default::default(),
         })
     }
@@ -107,8 +102,6 @@ impl Machine {
         Machine {
             cpu: Cpu::default(),
             mem: Memory::default(),
-            brk_start: 0,
-            brk: 0,
             signals: Default::default(),
         }
     }

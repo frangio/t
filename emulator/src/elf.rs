@@ -11,8 +11,6 @@ pub const STACK_SIZE: u32 = 8 << 20;
 pub struct Loaded {
     pub entry: u32,
     pub sp: u32,
-    /// The end of the loaded segments, where the heap starts.
-    pub brk: u32,
 }
 
 pub fn load(
@@ -108,16 +106,13 @@ pub fn load(
         .chain(auxv.iter().flat_map(|&(k, v)| [k, v]))
         .collect();
     let argc_addr = (random - 4 * words.len() as u32) & !15;
-    for (i, &w) in words.iter().enumerate() {
-        mem.write_u32(argc_addr + 4 * i as u32, w)
-            .map_err(too_big)?;
-    }
+    mem.write_words(argc_addr, &words).map_err(too_big)?;
+    // The heap starts at the page after the loaded segments.
     let brk = end.next_multiple_of(PAGE_SIZE);
     mem.heap = brk..brk;
 
     Ok(Loaded {
         entry,
         sp: argc_addr - 64,
-        brk,
     })
 }

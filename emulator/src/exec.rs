@@ -104,10 +104,7 @@ impl Machine {
                 };
                 self.cpu.set(rd, result);
                 if cc {
-                    self.cpu.n = b31(result);
-                    self.cpu.z = result == 0;
-                    self.cpu.v = false;
-                    self.cpu.c = false;
+                    self.cpu.set_icc(result, false, false);
                 }
             }
 
@@ -135,10 +132,11 @@ impl Machine {
                 self.cpu.set(rd, result);
                 if cc {
                     let (s1, o2, r) = (b31(r_rs1), b31(operand2), b31(result));
-                    self.cpu.n = r;
-                    self.cpu.z = result == 0;
-                    self.cpu.v = (s1 && o2 && !r) || (!s1 && !o2 && r);
-                    self.cpu.c = (s1 && o2) || (!r && (s1 || o2));
+                    self.cpu.set_icc(
+                        result,
+                        (s1 && o2 && !r) || (!s1 && !o2 && r),
+                        (s1 && o2) || (!r && (s1 || o2)),
+                    );
                 }
             }
 
@@ -151,10 +149,8 @@ impl Machine {
                 if op3 == 0x22 && temp_v {
                     return Err(Trap::TagOverflow);
                 }
-                self.cpu.n = r;
-                self.cpu.z = result == 0;
-                self.cpu.v = temp_v;
-                self.cpu.c = (s1 && o2) || (!r && (s1 || o2));
+                self.cpu
+                    .set_icc(result, temp_v, (s1 && o2) || (!r && (s1 || o2)));
                 self.cpu.set(rd, result);
             }
 
@@ -169,10 +165,11 @@ impl Machine {
                 self.cpu.set(rd, result);
                 if cc {
                     let (s1, o2, r) = (b31(r_rs1), b31(operand2), b31(result));
-                    self.cpu.n = r;
-                    self.cpu.z = result == 0;
-                    self.cpu.v = (s1 && !o2 && !r) || (!s1 && o2 && r);
-                    self.cpu.c = (!s1 && o2) || (r && (!s1 || o2));
+                    self.cpu.set_icc(
+                        result,
+                        (s1 && !o2 && !r) || (!s1 && o2 && r),
+                        (!s1 && o2) || (r && (!s1 || o2)),
+                    );
                 }
             }
 
@@ -185,10 +182,8 @@ impl Machine {
                 if op3 == 0x23 && temp_v {
                     return Err(Trap::TagOverflow);
                 }
-                self.cpu.n = r;
-                self.cpu.z = result == 0;
-                self.cpu.v = temp_v;
-                self.cpu.c = (!s1 && o2) || (r && (!s1 || o2));
+                self.cpu
+                    .set_icc(result, temp_v, (!s1 && o2) || (r && (!s1 || o2)));
                 self.cpu.set(rd, result);
             }
 
@@ -200,10 +195,11 @@ impl Machine {
                 self.cpu.y = (r_rs1 & 1) << 31 | self.cpu.y >> 1;
                 self.cpu.set(rd, result);
                 let (o1, o2, r) = (b31(operand1), b31(operand2), b31(result));
-                self.cpu.n = r;
-                self.cpu.z = result == 0;
-                self.cpu.v = (o1 && o2 && !r) || (!o1 && !o2 && r);
-                self.cpu.c = (o1 && o2) || (!r && (o1 || o2));
+                self.cpu.set_icc(
+                    result,
+                    (o1 && o2 && !r) || (!o1 && !o2 && r),
+                    (o1 && o2) || (!r && (o1 || o2)),
+                );
             }
 
             // C.9 Multiply Instructions
@@ -217,10 +213,7 @@ impl Machine {
                 self.cpu.y = (product >> 32) as u32;
                 self.cpu.set(rd, result);
                 if cc {
-                    self.cpu.n = b31(result);
-                    self.cpu.z = result == 0;
-                    self.cpu.v = false;
-                    self.cpu.c = false;
+                    self.cpu.set_icc(result, false, false);
                 }
             }
 
@@ -236,24 +229,16 @@ impl Machine {
                     let temp_v = temp_64bit >> 32 != 0;
                     (if temp_v { u32::MAX } else { temp_64bit as u32 }, temp_v)
                 } else {
-                    // SDIV, in 128 bits since -2^63 / -1 overflows 64
-                    let temp = dividend as i64 as i128 / operand2 as i32 as i128;
-                    let temp_v = temp != temp as i32 as i128;
-                    let result = if !temp_v {
-                        temp as u32
-                    } else if temp > 0 {
-                        i32::MAX as u32
-                    } else {
-                        i32::MIN as u32
-                    };
-                    (result, temp_v)
+                    // SDIV. Only -2^63 / -1 overflows 64 bits, and saturating
+                    // keeps it positive, which overflows to 2^31 - 1 as it should.
+                    let temp_64bit = (dividend as i64).saturating_div(operand2 as i32 as i64);
+                    let temp_v = i32::try_from(temp_64bit).is_err();
+                    let result = temp_64bit.clamp(i32::MIN as i64, i32::MAX as i64);
+                    (result as u32, temp_v)
                 };
                 self.cpu.set(rd, result);
                 if cc {
-                    self.cpu.n = b31(result);
-                    self.cpu.z = result == 0;
-                    self.cpu.v = temp_v;
-                    self.cpu.c = false;
+                    self.cpu.set_icc(result, temp_v, false);
                 }
             }
 
@@ -560,6 +545,11 @@ mod tests {
         );
         assert_eq!(
             div(SDIVCC, 0xffff_ffff, 0x8000_0000, 0xffff_ffff),
+            Ok((0x7fff_ffff, [false, false, true, false]))
+        );
+        // -2^63 / -1, which overflows even 64 bits, is positive.
+        assert_eq!(
+            div(SDIVCC, 0x8000_0000, 0, 0xffff_ffff),
             Ok((0x7fff_ffff, [false, false, true, false]))
         );
         // -7 / 2 rounds toward zero.
