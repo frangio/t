@@ -17,25 +17,6 @@ RELOC_32 = 2
 N_TEXT, N_DATA, N_EXT = 4, 6, 1
 EXPORTS = {'big_bang', 'interrupt_dispatcher'}
 
-# The runtime's definition of each C function T calls whose SunOS version
-# differs from newlib's, by its SunOS name, with the C compiler's leading _.
-# Every other name loses its _.
-IMPORTS = {
-    '_exit': 'exit',
-    '_getitimer': 'sunos_getitimer',
-    '_getlogin': 'sunos_getlogin',
-    '_getwd': 'sunos_getwd',
-    '_ioctl': 'sunos_ioctl',
-    '_setitimer': 'sunos_setitimer',
-    '_sigblock': 'sunos_sigblock',
-    '_sigsetmask': 'sunos_sigsetmask',
-    '_sigvec': 'sunos_sigvec',
-    '_sscanf': 'sunos_sscanf',
-    '_stat': 'sunos_stat',
-    '_system': 'sunos_system',
-}
-
-
 def main(image_path, bin_path, asm_path):
     with open(image_path, 'rb') as f:
         o = f.read()
@@ -63,8 +44,9 @@ def main(image_path, bin_path, asm_path):
         a = text + address
         struct.pack_into('>I', image, a, 0)
         if (info >> 7) & 1:
-            name = symbols[info >> 8][0]
-            target = IMPORTS.get(name, name[1:])
+            # The C function T calls by this name, without the C compiler's
+            # leading _ that SunOS gave it.
+            target = symbols[info >> 8][0][1:]
             if addend:
                 target += f' + {addend:#x}'
         else:

@@ -4,9 +4,7 @@
  * return must have an entry. Values 1 to 90 are SunOS's (and
  * Linux/SPARC's) with the usual BSD wording.
  */
-#include "sunos.h"
-
-const char *const sunos_sys_errlist[136] = {
+const char *const sys_errlist[136] = {
 	[0] = "Error 0",
 	[1] = "Not owner",
 	[2] = "No such file or directory",

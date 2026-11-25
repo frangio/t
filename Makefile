@@ -3,13 +3,15 @@
 #
 # Run inside the SPARC build environment (nix/t-elf.nix, or `nix develop`),
 # which sets CC, LD and OBJCOPY to SPARC tools that find newlib and
-# compiler-rt. T_IMAGE is the T image that sunos/build.sh makes (nix build
-# .#t-image), and SPARC_TAR is sparc.tar.Z from the T 3.1 distribution, for
-# the C and assembly files the distribution links T with.
+# compiler-rt. T_IMAGE is a T image, such as t.o from `nix build .#t-image`,
+# and SPARC_TAR is sparc.tar.Z from the T 3.1 distribution, for the C and
+# assembly files the distribution links T with.
 
 CFLAGS  = -std=gnu11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections
-# Yale's C, from 1989, as it is; <nlist.h> and <pwd.h> are SunOS's.
-YALE_CFLAGS = -std=gnu89 -O2 -w -Iruntime/include -Dsys_errlist=sunos_sys_errlist
+# Yale's C, from 1989, as it is; <nlist.h> and <pwd.h> are SunOS's, and
+# sparcassist.c declares errno itself, which newlib's <errno.h> defines as a
+# macro.
+YALE_CFLAGS = -std=gnu89 -O2 -w -Iruntime/include -include errno.h
 # The stack stays executable, as it was on SunOS.
 LDFLAGS = -T runtime/t.ld -z max-page-size=0x1000 -z execstack \
           --gc-sections --no-warn-rwx-segments
@@ -18,7 +20,7 @@ LDFLAGS = -T runtime/t.ld -z max-page-size=0x1000 -z execstack \
 LIBS    = -lm -lc -lgcc
 
 SRCS = crt0.S start.c \
-       errlist.c signal.c sigtramp.S stdio.c syscalls.c unsupported.c users.c linux.S
+       errlist.c signal.c sigtramp.S syscalls.c unsupported.c users.c linux.S
 YALE = sparc_start_t sparcassist expand float
 OBJS = $(addprefix build/,$(addsuffix .o,$(basename $(SRCS)) $(YALE) image))
 
@@ -45,7 +47,7 @@ build/sparcassist.o build/expand.o build/float.o: build/%.o: build/%.c runtime/i
 build/sparc_start_t.o: build/sparc_start_t.s
 	$(CC) -c -o $@ $<
 
-build/%.o: runtime/%.c runtime/sunos.h runtime/linux.h | build
+build/%.o: runtime/%.c runtime/linux.h runtime/include/*.h | build
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 build/%.o: runtime/%.S | build

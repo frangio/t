@@ -21,12 +21,14 @@ enum {
 	LINUX_rt_sigaction = 102,
 	LINUX_rt_sigprocmask = 103,
 	LINUX_getcwd = 119,
+	LINUX_poll = 153,
 	LINUX_exit_group = 188,
 };
 
 /* The errno values used here (Linux/SPARC shares SunOS's numbering). */
 enum {
 	LINUX_ENOMEM = 12,
+	LINUX_EINVAL = 22,
 };
 
 /* From arch/sparc/include/uapi/asm/signal.h. */
@@ -44,12 +46,11 @@ enum { LINUX_PAGE_SIZE = 4096 };
  */
 long linux_syscall(long n, long a, long b, long c, long d, long e);
 
-/*
- * Turn a Linux result (-errno on failure) into the C convention. The error
- * goes to newlib's errno and to the SunOS one that sunos_* functions set (syscalls.c).
- */
+/* Turn a Linux result (-errno on failure) into the C convention. */
 long linux_check(long result);
 
 #define SYSCALL(n, a, b, c) linux_check(linux_syscall((n), (long)(a), (long)(b), (long)(c), 0, 0))
+#define SYSCALL4(n, a, b, c, d) \
+	linux_check(linux_syscall((n), (long)(a), (long)(b), (long)(c), (long)(d), 0))
 
 #endif

@@ -1,8 +1,8 @@
 /*
- * System calls, on top of Linux: first those T calls, whose SunOS
- * versions map onto Linux/SPARC ones almost unchanged (the call numbers,
- * open flags, errno values and struct stat layout are the same), then the
- * ones only newlib needs. read and write are in linux.S.
+ * System calls, on top of Linux, in the C convention: first those T calls,
+ * with Linux/SPARC's flags, errno values and structures (which are
+ * mostly SunOS's), then the ones only newlib needs. read and write are in
+ * linux.S.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -13,14 +13,10 @@
 #include <unistd.h>
 
 #include "linux.h"
-#include "sunos.h"
-
-int sunos_errno;
 
 long linux_check(long result)
 {
 	if (result < 0) {
-		sunos_errno = (int)-result;
 		errno = (int)-result;
 		return -1;
 	}
@@ -99,34 +95,24 @@ void *sbrk(ptrdiff_t increment)
 	return (void *)old;
 }
 
-/* stat(2) into a SunOS struct stat, which has Linux/SPARC's layout. */
-int sunos_stat(const char *path, void *buf)
+/*
+ * stat(2) into Linux/SPARC's struct stat, which T reads; newlib's struct
+ * stat is not that, so take the buffer as it is.
+ */
+int stat(const char *path, struct stat *buf)
 {
 	return SYSCALL(LINUX_stat, path, buf, 0);
 }
 
-/*
- * ioctl(2). T declares the request as rep/extend, so it passes the address
- * of its FIONREAD constant instead of the value. Linux/SPARC kept SunOS's
- * request numbers.
- */
-int sunos_ioctl(int fd, const unsigned long *request, void *arg)
+/* poll(2): T only asks, with a timeout of 0, whether input is waiting. */
+int poll(void *fds, unsigned long n, int timeout)
 {
-	return SYSCALL(LINUX_ioctl, fd, *request, arg);
+	return SYSCALL(LINUX_poll, fds, n, timeout);
 }
 
-/*
- * getwd(3): the current directory into buf, which holds MAXPATHLEN (1024)
- * bytes. On failure buf gets a message and the result is NULL.
- */
-char *sunos_getwd(char *buf)
+char *getcwd(char *buf, size_t size)
 {
-	if (SYSCALL(LINUX_getcwd, buf, 1024, 0) < 0) {
-		strcpy(buf, "getwd: ");
-		strncat(buf, sunos_sys_errlist[sunos_errno], 1024 - 8);
-		return NULL;
-	}
-	return buf;
+	return SYSCALL(LINUX_getcwd, buf, size, 0) < 0 ? NULL : buf;
 }
 
 /* Only newlib calls these. */

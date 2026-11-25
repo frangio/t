@@ -1,16 +1,19 @@
 /*
- * SunOS functions that T calls for features this port does not
- * support. They fail the way the SunOS versions report failure.
+ * Functions T calls for features this port does not support. They fail
+ * the way their SunOS versions reported failure.
  */
-#include "sunos.h"
+#include <errno.h>
+#include <stddef.h>
+
+#include "include/nlist.h"
 
 /* nlist(3) reads a program's symbol table. T uses it to load compiled C
  * code into a running T. */
-int sunos_nlist(const char *file, void *nl)
+int nlist(const char *file, struct nlist *nl)
 {
 	(void)file;
 	(void)nl;
-	sunos_errno = SUNOS_ENOSYS;
+	errno = ENOSYS;
 	return -1;
 }
 
@@ -18,10 +21,10 @@ int sunos_nlist(const char *file, void *nl)
  * system(3) runs a shell command; there is no SPARC shell to run. A null
  * command asks whether there is a shell.
  */
-int sunos_system(const char *command)
+int system(const char *command)
 {
 	if (command == NULL)
 		return 0;
-	sunos_errno = SUNOS_ENOSYS;
+	errno = ENOSYS;
 	return -1;
 }

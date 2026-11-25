@@ -25,38 +25,66 @@
       sparc-tar = t31 "sparc.tar.Z" "beefd3f71a61593bf513939fe30ffb045e778120fde558be7ef3dd9f7b156dba";
       sources-tar = t31 "risc_sources.tar.Z" "1766834694ca62f78d1ff2dfc6ca3fdad1faabd226734649e0ef8395bb2dc264";
 
-      # The T image, compiled from the sources on SunOS in QEMU.
-      t-image = import ./nix/sunos.nix { inherit pkgs sparc-tar sources-tar; };
+      # T compiled from the sources on SunOS in QEMU: the compiled sources,
+      # and new.o, the system without the compiler as a T image.
+      t-system = import ./nix/sunos.nix { inherit pkgs sparc-tar sources-tar; };
 
-      # t.elf: the T image linked with the runtime, built with the SPARC
-      # package set.
-      t-elf = sparc.stdenv.mkDerivation {
-        pname = "t-elf";
-        version = "3.1";
+      # An executable: a T image linked with the runtime, built with the
+      # SPARC package set.
+      link-t =
+        pname: image:
+        sparc.stdenv.mkDerivation {
+          inherit pname;
+          version = "3.1";
 
-        src = pkgs.lib.fileset.toSource {
-          root = ./.;
-          fileset = pkgs.lib.fileset.unions [ ./Makefile ./runtime ./tools/omagic.py ];
+          src = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions [ ./Makefile ./runtime ./tools/omagic.py ];
+          };
+
+          nativeBuildInputs = [ pkgs.python3 ];
+
+          # Only used to build.
+          disallowedRequisites = [ sparc-tar t-system ];
+
+          env = {
+            T_IMAGE = image;
+            SPARC_TAR = sparc-tar;
+            # The clang wrapper adds -rtlib=compiler-rt to compile-only commands too.
+            NIX_CFLAGS_COMPILE = "-Wno-unused-command-line-argument";
+          };
+
+          installPhase = ''
+            runHook preInstall
+            install -Dm755 build/t.elf -t $out
+            runHook postInstall
+          '';
         };
 
-        nativeBuildInputs = [ pkgs.python3 ];
+      # The rest of sources/comp/build/sparcbuild.t: the system without the
+      # compiler loads the compiled Orbit and suspends itself as the T image.
+      t-new = link-t "t-new" "${t-system}/new.o";
+      t-image = pkgs.runCommand "t-image-3.1" { } ''
+        cp -r ${t-system}/sources sources
+        chmod -R u+w sources
+        mkdir tsystem
+        export RISC=sources OSYS=sources/sys LINK=sources/link TSCHEME=sources/scheme \
+          FRONT_END=sources/comp/front_end ORBIT_TOP=sources/comp/top TOP=sources/comp/top \
+          BACK_END=sources/comp/back_end T3_PRIMOPS=sources/comp/primops \
+          ASSEMBLER=sources/comp/assembler BUILD=sources/comp/build TSYSTEM=tsystem
+        # From a relative path: the image records the path T started from.
+        cp ${t-new}/t.elf new
+        echo "((*value t-implementation-env 'load-and-suspend-system) '(tsystem t) t) (exit)" |
+          ${pkgs.qemu-user}/bin/qemu-sparc new -h 24000000 > build.log 2>&1 ||
+          { cat build.log; exit 1; }
+        if grep '^\*\* Error' build.log; then exit 1; fi
+        install -Dm644 tsystem/t.o build.log -t $out
+      '';
 
-        # Only used to build.
-        disallowedRequisites = [ sparc-tar t-image ];
-
-        env = {
-          T_IMAGE = "${t-image}/t.o";
-          SPARC_TAR = sparc-tar;
-          # The clang wrapper adds -rtlib=compiler-rt to compile-only commands too.
-          NIX_CFLAGS_COMPILE = "-Wno-unused-command-line-argument";
-        };
-
-        installPhase = ''
-          runHook preInstall
-          install -Dm755 build/t.elf -t $out
-          runHook postInstall
-        '';
-      };
+      # t.elf: T, with its compiler, linked with the runtime.
+      t-elf = (link-t "t-elf" "${t-image}/t.o").overrideAttrs (old: {
+        disallowedRequisites = old.disallowedRequisites ++ [ t-new ];
+      });
 
       # Our SPARC Linux emulator, which runs t.elf natively.
       emulator = pkgs.rustPlatform.buildRustPackage {
@@ -143,7 +171,7 @@
     in
     {
       packages.${system} = {
-        inherit t-image t-elf t emulator web-wasm web;
+        inherit t-system t-image t-elf t emulator web-wasm web;
         default = t;
       };
 

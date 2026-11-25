@@ -1,6 +1,6 @@
 /*
- * SunOS 4 <pwd.h>, as the distribution's expand.c uses it. users.c
- * defines the same structure as struct sunos_passwd.
+ * SunOS 4 <pwd.h>, as the distribution's expand.c uses it; getpwnam is in
+ * users.c.
  */
 #ifndef PWD_H
 #define PWD_H
@@ -17,7 +17,6 @@ struct passwd {
 	char *pw_shell;
 };
 
-struct passwd *sunos_getpwnam(const char *name);
-#define getpwnam(name) sunos_getpwnam(name)
+struct passwd *getpwnam(const char *name);
 
 #endif

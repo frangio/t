@@ -1,7 +1,8 @@
-# The T image, rebuilt from T's sources by Yale's SPARC binary (xt) on
-# SunOS 4.1.4 in qemu-system-sparc. SunOS, its PROM and xt are used only to
-# build; nothing from them is in the image, which is T's heap as T's own
-# compiler and suspender write it.
+# T compiled from its sources by Yale's SPARC binary (xt) on SunOS 4.1.4 in
+# qemu-system-sparc: the compiled sources and new.o, the T system without
+# its compiler as a T image. SunOS, its PROM and xt are used only to build;
+# nothing from them is in the output, which is what T's compiler and linker
+# write.
 { pkgs, sparc-tar, sources-tar }:
 let
   # Solaris 1.1.2 (SunOS 4.1.4) for SPARC, as archived by the Internet Archive.
@@ -40,14 +41,14 @@ let
         ${script}
       '';
 
-  # SunOS installed on a disk, with the C compiler and assembler.
+  # SunOS installed on a disk.
   disk = vm "sunos-4.1.4-disk" ''
     qemu-img create -q -f qcow2 vm/disk.qcow2 2G
     python3 -I ${../sunos/vm.py} install vm
     install -Dm644 vm/disk.qcow2 $out/disk.qcow2
   '';
 in
-vm "t-image-3.1" ''
+vm "t-system-3.1" ''
   qemu-img create -q -f qcow2 -b ${disk}/disk.qcow2 -F qcow2 vm/disk.qcow2
 
   mkdir in
@@ -55,8 +56,7 @@ vm "t-image-3.1" ''
   chmod -R u+w in
   patch -d in/sources -p1 < ${../patches/sources.patch}
   mkdir in/tsystem
-  gzip -dc ${sparc-tar} | tar -xf - -C in/tsystem --strip-components=1 \
-    sparc/xt sparc/linkt sparc/sparcassist.c sparc/expand.c sparc/float.c sparc/sparc_start_t.s
+  gzip -dc ${sparc-tar} | tar -xf - -C in/tsystem --strip-components=1 sparc/xt
   cp ${../sunos/build.sh} in/build.sh
   tar --format=v7 -cf in.tar -C in sources tsystem build.sh
   python3 -I ${../sunos/xfer.py} write vm/xfer.img in.tar
@@ -64,10 +64,10 @@ vm "t-image-3.1" ''
   python3 -I ${../sunos/vm.py} run vm \
     'mkdir /t && cd /t && tar xf /dev/rsd1a' \
     'sh build.sh' \
-    'tar cf /dev/rsd1a tsystem/t.o build.log'
+    'tar cf /dev/rsd1a sources tsystem/new.o build.log'
 
   python3 -I ${../sunos/xfer.py} read vm/xfer.img out.tar
   mkdir $out
-  tar -xf out.tar -C $out --strip-components=1 tsystem/t.o
-  tar -xf out.tar -C $out build.log
+  tar -xf out.tar -C $out sources build.log
+  tar -xf out.tar -C $out --strip-components=1 tsystem/new.o
 ''

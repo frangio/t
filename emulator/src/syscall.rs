@@ -31,9 +31,6 @@ pub mod errno {
 }
 use errno::*;
 
-/// Linux/SPARC's FIONREAD, _IOR('f', 127, int).
-const FIONREAD: u32 = 0x4004_667f;
-
 /// The fields of Linux/SPARC's struct stat, which is also SunOS's.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stat {
@@ -108,7 +105,7 @@ pub trait Host {
     fn getcwd(&mut self) -> Result<Vec<u8>, Errno>;
     fn stat(&mut self, path: &[u8]) -> Result<Stat, Errno>;
     fn fsync(&mut self, fd: u32) -> Result<(), Errno>;
-    /// The number of bytes a read of fd would return now, for ioctl FIONREAD.
+    /// The number of bytes a read of fd would return now, for poll.
     fn readable(&mut self, fd: u32) -> Result<u32, Errno>;
     /// Microseconds since some fixed time, for the interval timers.
     fn clock(&mut self) -> u64;
@@ -164,11 +161,6 @@ impl Machine {
             38 => path(a)
                 .and_then(|p| host.stat(&p))
                 .and_then(|st| Ok(self.write_stat(b, &st).map(|()| 0)?)),
-            // ioctl: T only asks FIONREAD, for char-ready?.
-            54 if b == FIONREAD => host
-                .readable(a)
-                .and_then(|n| Ok(self.mem.write_words(c, &[n]).map(|()| 0)?)),
-            54 => Err(ENOTTY),
             74 => Ok(0), // mprotect: memory is not protected
             83 => self.setitimer(host, a, b, c),
             86 => self.getitimer(host, a, b),
@@ -183,6 +175,7 @@ impl Machine {
                 self.mem.write_u8(a.checked_add(cwd.len() as u32).ok_or(EFAULT)?, 0)?;
                 Ok(cwd.len() as u32 + 1)
             }),
+            153 => self.poll(host, a, b),
             216 => {
                 return match self.sigreturn() {
                     Ok(()) => None,
@@ -262,6 +255,32 @@ impl Machine {
             buf[offset..][..4].copy_from_slice(&value.to_be_bytes());
         }
         self.mem.write_bytes(addr, &buf)
+    }
+}
+
+impl Machine {
+    /// poll(2), without waiting: T asks only whether input is ready, with a
+    /// timeout of 0, for char-ready?. Each struct pollfd is fd, events and
+    /// revents; input is ready when a read would return bytes now.
+    fn poll(&mut self, host: &mut dyn Host, fds: u32, n: u32) -> Result<u32, Errno> {
+        const POLLIN: u16 = 1;
+        const POLLNVAL: u16 = 0x20;
+        let mut ready = 0;
+        for i in 0..n {
+            let entry = fds.checked_add(i.checked_mul(8).ok_or(EFAULT)?).ok_or(EFAULT)?;
+            let fd = self.mem.read_u32(entry)?;
+            let events = self.mem.read_u16(entry + 4)?;
+            let revents = match host.readable(fd) {
+                Ok(bytes) if bytes > 0 => events & POLLIN,
+                Ok(_) => 0,
+                Err(_) => POLLNVAL,
+            };
+            self.mem.write_u16(entry + 6, revents)?;
+            if revents != 0 {
+                ready += 1;
+            }
+        }
+        Ok(ready)
     }
 }
 
