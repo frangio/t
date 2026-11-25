@@ -84,7 +84,7 @@ def sun_code(xt):
     link order, and the run-time linker's relocations follow the last one.
     Data is in the same order, so Sun's libm data follows Yale's, which
     ends with the last string that Yale's C code refers to. crt0.o's data
-    is _environ, a zero word that start.c sets.
+    is _environ, a zero word that link.c sets.
     """
     text, data, _bss, syms = read_header(xt)
     table = read_symbols(xt, text + data, syms)

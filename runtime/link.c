@@ -1,10 +1,12 @@
 /*
- * Link xt to this runtime, doing the job of SunOS ld.so. Each of xt's
- * dynamic relocations names an imported symbol; look it up in the table
- * below and patch the instruction or the procedure linkage table entry to
- * refer to our definition.
+ * Start T: set up what SunOS crt0, ld.so and libc would have, and call
+ * xt's main.
  *
- * The structures are those of SunOS 4 <link.h> and <a.out.h>.
+ * Linking xt to this runtime is ld.so's job. Each of xt's dynamic
+ * relocations names an imported symbol; look it up in the table below and
+ * patch the instruction or the procedure linkage table entry to refer to
+ * our definition. The structures are those of SunOS 4 <link.h> and
+ * <a.out.h>.
  */
 #include <fcntl.h>
 #include <stdint.h>
@@ -14,7 +16,6 @@
 #include <unistd.h>
 
 #include "sunos.h"
-#include "xt.h"
 
 struct link_dynamic {
 	int32_t ld_version;
@@ -59,6 +60,18 @@ struct reloc_info_sparc {
 #define R_TYPE(info) ((info) & 0x1f)
 
 enum { RELOC_HI22 = 8, RELOC_LO10 = 11, RELOC_JMP_SLOT = 22 };
+
+/*
+ * The T executable in memory. t.ld places xt's text and data where SunOS
+ * loaded them; xt.S, generated from the file by tools/aout.py, defines
+ * these symbols.
+ */
+extern char xt_image[];                 /* start of text (the a.out header) */
+extern struct link_dynamic xt_dynamic;  /* __DYNAMIC: what ld.so read */
+extern char **xt_environ;               /* _environ */
+int xt_main(int argc, char **argv, char **envp); /* _main */
+
+extern char **environ;
 
 struct import {
 	const char *name; /* SunOS name, with the C compiler's leading _ */
@@ -154,7 +167,7 @@ static void put_jump(uint32_t *entry, uint32_t target)
 	entry[2] = 0x01000000;                    /* nop */
 }
 
-void xt_link(void)
+static void xt_link(void)
 {
 	const struct link_dynamic_2 *ld = xt_dynamic.ld_2;
 	const struct reloc_info_sparc *r = (const void *)(xt_image + ld->ld_rel);
@@ -185,4 +198,18 @@ void xt_link(void)
 			fail("unsupported relocation type for ", name);
 		}
 	}
+}
+
+_Noreturn void t_start(int argc, char **argv, char **envp);
+
+_Noreturn void t_start(int argc, char **argv, char **envp)
+{
+	environ = envp;
+	xt_environ = envp;
+
+	/* T also writes to file descriptor 1 directly; keep printf in step. */
+	setvbuf(stdout, NULL, _IONBF, 0);
+
+	xt_link();
+	exit(xt_main(argc, argv, envp));
 }

@@ -13,7 +13,7 @@ LDFLAGS = -T runtime/t.ld -z max-page-size=0x1000 -z execstack \
 # as libgcc.a.
 LIBS    = -lm -lc -lgcc
 
-SRCS = crt0.S start.c link.c \
+SRCS = crt0.S link.c \
        arith.S ctype.c errlist.c signal.c sigtramp.S stdio.c syscalls.c \
        unsupported.c users.c linux.S
 OBJS = $(addprefix build/,$(addsuffix .o,$(basename $(SRCS)))) build/xt.o
@@ -32,7 +32,7 @@ build/xt.bin build/xt.S &: build/xt tools/aout.py
 build/xt.o: build/xt.S build/xt.bin
 	$(CC) -c -o $@ $<
 
-build/%.o: runtime/%.c runtime/sunos.h runtime/linux.h runtime/xt.h | build
+build/%.o: runtime/%.c runtime/sunos.h runtime/linux.h | build
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 build/%.o: runtime/%.S | build
