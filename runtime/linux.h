@@ -7,8 +7,6 @@
 /* Numbers from the Linux kernel's arch/sparc/include/uapi/asm/unistd_32.h. */
 enum {
 	LINUX_exit = 1,
-	LINUX_read = 3,
-	LINUX_write = 4,
 	LINUX_open = 5,
 	LINUX_close = 6,
 	LINUX_link = 9,
@@ -21,7 +19,11 @@ enum {
 	LINUX_stat = 38,
 	LINUX_ioctl = 54,
 	LINUX_mprotect = 74,
+	LINUX_setitimer = 83,
+	LINUX_getitimer = 86,
 	LINUX_fsync = 95,
+	LINUX_rt_sigaction = 102,
+	LINUX_rt_sigprocmask = 103,
 	LINUX_getcwd = 119,
 	LINUX_exit_group = 188,
 };
@@ -33,6 +35,13 @@ enum {
 	LINUX_ENOSYS = 90,
 };
 
+/* From arch/sparc/include/uapi/asm/signal.h. */
+enum {
+	LINUX_SA_RESTART = 2,
+	LINUX_SIG_BLOCK = 1,
+	LINUX_SIG_SETMASK = 4,
+};
+
 enum { LINUX_PAGE_SIZE = 4096 };
 
 /*
@@ -40,5 +49,13 @@ enum { LINUX_PAGE_SIZE = 4096 };
  * arguments may be passed as 0.
  */
 long linux_syscall(long n, long a, long b, long c, long d, long e);
+
+/*
+ * Turn a Linux result (-errno on failure) into the C convention. The error
+ * goes to newlib's errno and to the SunOS one that xt reads (syscalls.c).
+ */
+long linux_check(long result);
+
+#define SYSCALL(n, a, b, c) linux_check(linux_syscall((n), (long)(a), (long)(b), (long)(c), 0, 0))
 
 #endif

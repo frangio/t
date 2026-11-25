@@ -36,13 +36,12 @@ int sunos_ioctl(int fd, unsigned long request, void *arg);
 char *sunos_getwd(char *buf);
 
 struct sunos_sigvec;
-struct sunos_itimerval;
 int sunos_sigvec(int sig, const struct sunos_sigvec *nsv, struct sunos_sigvec *osv);
 int sunos_sigblock(int mask);
 int sunos_sigsetmask(int mask);
-int sunos_getitimer(int which, struct sunos_itimerval *value);
-int sunos_setitimer(int which, const struct sunos_itimerval *value,
-		    struct sunos_itimerval *ovalue);
+/* struct itimerval has Linux/SPARC's layout. */
+int sunos_getitimer(int which, void *value);
+int sunos_setitimer(int which, const void *value, void *ovalue);
 
 struct sunos_passwd;
 char *sunos_getlogin(void);

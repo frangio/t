@@ -14,8 +14,8 @@ LDFLAGS = -T runtime/t.ld -z max-page-size=0x1000 -z execstack \
 LIBS    = -lm -lc -lgcc
 
 SRCS = crt0.S start.c link.c \
-       arith.S ctype.c errlist.c signal.c stdio.c syscalls.c \
-       unsupported.c users.c linux.c
+       arith.S ctype.c errlist.c signal.c sigtramp.S stdio.c syscalls.c \
+       unsupported.c users.c linux.S
 OBJS = $(addprefix build/,$(addsuffix .o,$(basename $(SRCS)))) build/xt.o
 
 # Fail unless t.elf is free of the Sun code that aout.py removes from xt.

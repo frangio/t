@@ -17,11 +17,7 @@
 
 int sunos_errno;
 
-/*
- * Turn a Linux result (-errno on failure) into the C convention. The error
- * goes to newlib's errno and to the SunOS one that xt reads.
- */
-static long check(long result)
+long linux_check(long result)
 {
 	if (result < 0) {
 		sunos_errno = (int)-result;
@@ -29,18 +25,6 @@ static long check(long result)
 		return -1;
 	}
 	return result;
-}
-
-#define SYSCALL(n, a, b, c) check(linux_syscall((n), (long)(a), (long)(b), (long)(c), 0, 0))
-
-ssize_t read(int fd, void *buf, size_t n)
-{
-	return SYSCALL(LINUX_read, fd, buf, n);
-}
-
-ssize_t write(int fd, const void *buf, size_t n)
-{
-	return SYSCALL(LINUX_write, fd, buf, n);
 }
 
 int open(const char *path, int flags, ...)
@@ -134,7 +118,7 @@ void *sbrk(ptrdiff_t increment)
 		unsigned long start = old & ~(page - 1);
 		unsigned long end = (new + page - 1) & ~(page - 1);
 		if ((unsigned long)linux_syscall(LINUX_brk, new, 0, 0, 0, 0) != new) {
-			check(-LINUX_ENOMEM);
+			linux_check(-LINUX_ENOMEM);
 			return (void *)-1;
 		}
 		if (SYSCALL(LINUX_mprotect, start, end - start, 7 /* rwx */) < 0)

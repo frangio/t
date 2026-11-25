@@ -1,13 +1,9 @@
 /*
- * Signals and interval timers.
- *
- * Not delivered yet: T's handlers are recorded and reported back by
- * sigvec, and the signal mask is tracked, but no signal ever reaches T and
- * timers never fire. So Ctrl-C does not interrupt T, (time ...) measures
- * nothing, and a fault such as a bad memory reference ends the process
- * instead of entering T's error REPL.
+ * Signals and interval timers. Linux/SPARC kept SunOS's signal numbers,
+ * masks, sigvec flag bits and timer structures; what differs is how a
+ * handler is entered, which sigtramp.S translates.
  */
-#include <string.h>
+#include <stdint.h>
 
 #include "linux.h"
 #include "sunos.h"
@@ -20,18 +16,17 @@ struct sunos_sigvec {
 	int sv_flags;
 };
 
-struct sunos_timeval {
-	long tv_sec;
-	long tv_usec;
-};
+/* T's handlers, which sunos_sigtramp calls. */
+struct sunos_sigvec sunos_sigvecs[SUNOS_NSIG];
 
-struct sunos_itimerval {
-	struct sunos_timeval it_interval;
-	struct sunos_timeval it_value;
-};
+void sunos_sigtramp(int sig);
 
-static struct sunos_sigvec handlers[SUNOS_NSIG];
-static int blocked;
+/* struct sigaction for rt_sigaction on Linux/SPARC. */
+struct linux_sigaction {
+	void (*sa_handler)(int);
+	unsigned long sa_flags;
+	unsigned long sa_mask[2];
+};
 
 int sunos_sigvec(int sig, const struct sunos_sigvec *nsv, struct sunos_sigvec *osv)
 {
@@ -39,42 +34,52 @@ int sunos_sigvec(int sig, const struct sunos_sigvec *nsv, struct sunos_sigvec *o
 		sunos_errno = LINUX_EINVAL;
 		return -1;
 	}
+	if (nsv != NULL) {
+		struct linux_sigaction sa = {
+			/* SIG_DFL and SIG_IGN are 0 and 1 on both. */
+			.sa_handler = (uintptr_t)nsv->sv_handler <= 1 ? nsv->sv_handler
+								     : sunos_sigtramp,
+			/* SA_RESTART is SV_INTERRUPT's bit with the opposite meaning. */
+			.sa_flags = nsv->sv_flags ^ LINUX_SA_RESTART,
+			.sa_mask = { nsv->sv_mask },
+		};
+		if (linux_check(linux_syscall(LINUX_rt_sigaction, sig, (long)&sa, 0,
+					      0, sizeof sa.sa_mask)) < 0)
+			return -1;
+	}
 	if (osv != NULL)
-		*osv = handlers[sig];
+		*osv = sunos_sigvecs[sig];
 	if (nsv != NULL)
-		handlers[sig] = *nsv;
+		sunos_sigvecs[sig] = *nsv;
 	return 0;
+}
+
+static int set_mask(int how, int mask)
+{
+	unsigned long set[2] = { (unsigned)mask }, old[2];
+
+	if (linux_check(linux_syscall(LINUX_rt_sigprocmask, how, (long)set,
+				      (long)old, sizeof set, 0)) < 0)
+		return -1;
+	return old[0];
 }
 
 int sunos_sigblock(int mask)
 {
-	int old = blocked;
-
-	blocked |= mask;
-	return old;
+	return set_mask(LINUX_SIG_BLOCK, mask);
 }
 
 int sunos_sigsetmask(int mask)
 {
-	int old = blocked;
-
-	blocked = mask;
-	return old;
+	return set_mask(LINUX_SIG_SETMASK, mask);
 }
 
-int sunos_getitimer(int which, struct sunos_itimerval *value)
+int sunos_getitimer(int which, void *value)
 {
-	(void)which;
-	memset(value, 0, sizeof *value);
-	return 0;
+	return SYSCALL(LINUX_getitimer, which, value, 0);
 }
 
-int sunos_setitimer(int which, const struct sunos_itimerval *value,
-		    struct sunos_itimerval *ovalue)
+int sunos_setitimer(int which, const void *value, void *ovalue)
 {
-	(void)which;
-	(void)value;
-	if (ovalue != NULL)
-		memset(ovalue, 0, sizeof *ovalue);
-	return 0;
+	return SYSCALL(LINUX_setitimer, which, value, ovalue);
 }
