@@ -194,23 +194,6 @@ impl Host for Browser {
         Ok(())
     }
 
-    fn lseek(&mut self, fd: u32, offset: i32, whence: u32) -> Result<u32, Errno> {
-        let Fd::File(f) = get(&mut self.fds, fd)? else {
-            return Err(ESPIPE);
-        };
-        let base = match whence {
-            0 => 0,
-            1 => f.pos as i64,
-            2 => self.files.get(&f.path).map_or(0, |file| file.data.len()) as i64,
-            _ => return Err(EINVAL),
-        };
-        let pos = u32::try_from(base + offset as i64).map_err(|_| EINVAL)?;
-        if let Some(Fd::File(f)) = &mut self.fds[fd as usize] {
-            f.pos = pos as usize;
-        }
-        Ok(pos)
-    }
-
     /// Links by copying: no file here is linked and then changed.
     fn link(&mut self, from: &[u8], to: &[u8]) -> Result<(), Errno> {
         let (from, to) = (self.resolve(from)?, self.resolve(to)?);
@@ -290,10 +273,6 @@ impl Host for Browser {
                 .map_or(0, |file| file.data.len().saturating_sub(f.pos)),
         };
         Ok(n as u32)
-    }
-
-    fn getpid(&mut self) -> u32 {
-        1
     }
 
     fn clock(&mut self) -> u64 {

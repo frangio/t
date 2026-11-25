@@ -10,7 +10,6 @@ pub type Errno = u32;
 /// Linux/SPARC error numbers.
 pub mod errno {
     use super::Errno;
-    pub const EPERM: Errno = 1;
     pub const ENOENT: Errno = 2;
     pub const EINTR: Errno = 4;
     pub const EIO: Errno = 5;
@@ -24,7 +23,6 @@ pub mod errno {
     pub const EINVAL: Errno = 22;
     pub const ENOTTY: Errno = 25;
     pub const ENOSPC: Errno = 28;
-    pub const ESPIPE: Errno = 29;
     pub const ERANGE: Errno = 34;
     pub const ENAMETOOLONG: Errno = 63;
     pub const ENOTEMPTY: Errno = 66;
@@ -64,7 +62,6 @@ pub trait Host {
     /// 0x400 and O_EXCL 0x800, besides the access mode.
     fn open(&mut self, path: &[u8], flags: u32, mode: u32) -> Result<u32, Errno>;
     fn close(&mut self, fd: u32) -> Result<(), Errno>;
-    fn lseek(&mut self, fd: u32, offset: i32, whence: u32) -> Result<u32, Errno>;
     fn link(&mut self, from: &[u8], to: &[u8]) -> Result<(), Errno>;
     fn unlink(&mut self, path: &[u8]) -> Result<(), Errno>;
     fn chdir(&mut self, path: &[u8]) -> Result<(), Errno>;
@@ -73,7 +70,6 @@ pub trait Host {
     fn fsync(&mut self, fd: u32) -> Result<(), Errno>;
     /// The number of bytes a read of fd would return now, for ioctl FIONREAD.
     fn readable(&mut self, fd: u32) -> Result<u32, Errno>;
-    fn getpid(&mut self) -> u32;
     /// Microseconds since some fixed time, for the interval timers.
     fn clock(&mut self) -> u64;
     /// The signals sent to the program from outside since the last call,
@@ -129,20 +125,6 @@ impl Machine {
             10 => path(a).and_then(|p| host.unlink(&p)).map(|()| 0),
             12 => path(a).and_then(|p| host.chdir(&p)).map(|()| 0),
             17 => Ok(self.set_brk(a)),
-            19 => host.lseek(a, b as i32, c),
-            20 => Ok(host.getpid()),
-            37 => {
-                if b > 32 {
-                    Err(EINVAL)
-                } else if a != host.getpid() {
-                    Err(EPERM)
-                } else {
-                    if b != 0 {
-                        self.raise(b);
-                    }
-                    Ok(0)
-                }
-            }
             38 => path(a)
                 .and_then(|p| host.stat(&p))
                 .and_then(|st| Ok(self.write_stat(b, &st).map(|()| 0)?)),

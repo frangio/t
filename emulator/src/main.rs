@@ -7,7 +7,7 @@
 //! format of qemu-sparc's `-one-insn-per-tb -d cpu`.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufWriter, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufWriter, ErrorKind, Read, Seek, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
@@ -51,7 +51,6 @@ fn errno(e: io::Error) -> Errno {
         ErrorKind::InvalidInput => EINVAL,
         ErrorKind::DirectoryNotEmpty => ENOTEMPTY,
         ErrorKind::StorageFull => ENOSPC,
-        ErrorKind::NotSeekable => ESPIPE,
         ErrorKind::InvalidFilename => ENAMETOOLONG,
         ErrorKind::Interrupted => EINTR,
         _ => EIO,
@@ -124,19 +123,6 @@ impl Host for Native {
         Ok(())
     }
 
-    fn lseek(&mut self, fd: u32, offset: i32, whence: u32) -> Result<u32, Errno> {
-        let Fd::File(f) = self.fd(fd)? else {
-            return Err(ESPIPE);
-        };
-        let pos = match whence {
-            0 => SeekFrom::Start(offset as u32 as u64),
-            1 => SeekFrom::Current(offset as i64),
-            2 => SeekFrom::End(offset as i64),
-            _ => return Err(EINVAL),
-        };
-        f.seek(pos).map(|p| p as u32).map_err(errno)
-    }
-
     fn link(&mut self, from: &[u8], to: &[u8]) -> Result<(), Errno> {
         fs::hard_link(path(from), path(to)).map_err(errno)
     }
@@ -199,10 +185,6 @@ impl Host for Native {
             -1 => Err(errno(io::Error::last_os_error())),
             _ => Ok(n as u32),
         }
-    }
-
-    fn getpid(&mut self) -> u32 {
-        std::process::id()
     }
 
     fn clock(&mut self) -> u64 {

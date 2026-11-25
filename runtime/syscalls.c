@@ -131,19 +131,32 @@ char *sunos_getwd(char *buf)
 
 /* Only newlib calls these. */
 
+/*
+ * newlib gives stdin, stdout and stderr a seek function, but only seeks
+ * streams that fopen opened, and nothing here opens one.
+ */
 off_t lseek(int fd, off_t offset, int whence)
 {
-	return SYSCALL(LINUX_lseek, fd, offset, whence);
+	(void)fd;
+	(void)offset;
+	(void)whence;
+	errno = ESPIPE;
+	return -1;
 }
 
+/*
+ * newlib's abort() raises SIGABRT with kill(getpid(), SIGABRT): exit with
+ * the status a shell gives a process killed by sig.
+ */
 pid_t getpid(void)
 {
-	return SYSCALL(LINUX_getpid, 0, 0, 0);
+	return 1;
 }
 
 int kill(pid_t pid, int sig)
 {
-	return SYSCALL(LINUX_kill, pid, sig, 0);
+	(void)pid;
+	_exit(128 + sig);
 }
 
 /*
