@@ -28,6 +28,7 @@ timeout 600 "$@" > out <<'END' || { cat out; echo 'T did not exit at end of inpu
 (expt 2 100)
 (sqrt 2.0)
 (sin 1.0)
+(* 1e-300 1e-10)
 (compile-file "hello")
 (load "hello.so")
 (sum-sq 100)
@@ -41,6 +42,7 @@ expect \
     '> 1267650600228229401496703205376' \
     '> 1.4142135623730951' \
     '> 0.8414709848078965' \
+    '> 9.999999999999966E-311' \
     '> 328350' \
     '> (300000 300000)'
 if grep -q 'Error' out; then echo 'T reported an error'; exit 1; fi
