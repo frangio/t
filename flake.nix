@@ -9,7 +9,12 @@
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
       sparc = import ./nix/sparc.nix { inherit pkgs; };
-      t3-1 = pkgs.callPackage ./nix/t3.1.nix { };
+
+      # The SPARC binaries from MIT's archive of the T 3.1 distribution.
+      sparc-tar = pkgs.fetchurl {
+        url = "https://groups.csail.mit.edu/mac/ftpdir/t3.1/sparc.tar.Z";
+        sha256 = "beefd3f71a61593bf513939fe30ffb045e778120fde558be7ef3dd9f7b156dba";
+      };
 
       # t.elf: the SPARC T executable (xt) linked with the runtime, built
       # with the SPARC package set.
@@ -25,7 +30,7 @@
         nativeBuildInputs = [ pkgs.python3 ];
 
         env = {
-          SPARC_TAR = t3-1.files."sparc.tar.Z";
+          SPARC_TAR = sparc-tar;
           # The clang wrapper adds -rtlib=compiler-rt to compile-only commands too.
           NIX_CFLAGS_COMPILE = "-Wno-unused-command-line-argument";
         };
@@ -45,13 +50,7 @@
     {
       packages.${system} = {
         inherit t-elf t;
-        t3-1-dist = t3-1.dist;
         default = t;
-      };
-
-      apps.${system}.default = {
-        type = "app";
-        program = "${t}/bin/t";
       };
 
       checks.${system}.repl = pkgs.runCommand "t-test-repl" { } ''
