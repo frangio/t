@@ -3,13 +3,15 @@
 
 use std::fmt;
 
-use crate::memory::Memory;
+use crate::memory::{Fault, Memory};
 
 pub const NWINDOWS: u32 = 8;
 
 /// A trap that the emulated kernel does not handle by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trap {
+    InstructionAccessException,
+    DataAccessException,
     IllegalInstruction,
     PrivilegedInstruction,
     MemAddressNotAligned,
@@ -18,6 +20,12 @@ pub enum Trap {
     DivisionByZero,
     /// A Ticc instruction, with its trap number.
     Software(u32),
+}
+
+impl From<Fault> for Trap {
+    fn from(_: Fault) -> Trap {
+        Trap::DataAccessException
+    }
 }
 
 pub struct Cpu {
@@ -181,7 +189,7 @@ impl Cpu {
     fn spill(&self, mem: &mut Memory, w: u32) -> Result<(), Trap> {
         let sp = self.save_area(w)?;
         for i in 0..16 {
-            mem.write_u32(sp.wrapping_add(4 * i), self.regs[index(w, 16 + i)]);
+            mem.write_u32(sp.wrapping_add(4 * i), self.regs[index(w, 16 + i)])?;
         }
         Ok(())
     }
@@ -189,7 +197,7 @@ impl Cpu {
     fn fill(&mut self, mem: &Memory, w: u32) -> Result<(), Trap> {
         let sp = self.save_area(w)?;
         for i in 0..16 {
-            self.regs[index(w, 16 + i)] = mem.read_u32(sp.wrapping_add(4 * i));
+            self.regs[index(w, 16 + i)] = mem.read_u32(sp.wrapping_add(4 * i))?;
         }
         Ok(())
     }
@@ -230,6 +238,12 @@ impl fmt::Display for Cpu {
 mod tests {
     use super::*;
 
+    fn stack() -> Memory {
+        let mut mem = Memory::default();
+        mem.stack = 0xf_0000..0x11_0000;
+        mem
+    }
+
     /// The stack pointer of the frame at depth d.
     fn sp(d: u32) -> u32 {
         0x10_0000 - 0x100 * d
@@ -239,7 +253,7 @@ mod tests {
     /// are spilled, then checks the save areas and returns.
     #[test]
     fn windows_spill_and_fill() {
-        let (mut cpu, mut mem) = (Cpu::default(), Memory::default());
+        let (mut cpu, mut mem) = (Cpu::default(), stack());
         for d in 0..20 {
             cpu.set(14, sp(d));
             cpu.set(16, d);
@@ -248,8 +262,11 @@ mod tests {
         cpu.set(14, sp(20));
         // The System V ABI save area: %l0 at %sp, %i6 (%fp) at %sp + 56.
         for d in 0..10 {
-            assert_eq!(mem.read_u32(sp(d)), d);
-            assert_eq!(mem.read_u32(sp(d) + 56), if d == 0 { 0 } else { sp(d - 1) });
+            assert_eq!(mem.read_u32(sp(d)), Ok(d));
+            assert_eq!(
+                mem.read_u32(sp(d) + 56),
+                Ok(if d == 0 { 0 } else { sp(d - 1) })
+            );
         }
         for d in (0..20).rev() {
             cpu.restore(&mem).unwrap();
@@ -259,7 +276,7 @@ mod tests {
 
     #[test]
     fn flush_windows_writes_every_frame() {
-        let (mut cpu, mut mem) = (Cpu::default(), Memory::default());
+        let (mut cpu, mut mem) = (Cpu::default(), stack());
         // A process starts in a window marked invalid, as in qemu, whose
         // registers are never spilled: start one call deeper.
         cpu.save(&mut mem).unwrap();
@@ -270,10 +287,10 @@ mod tests {
         }
         cpu.flush_windows(&mut mem).unwrap();
         for d in 0..3 {
-            assert_eq!(mem.read_u32(sp(d)), 100 + d);
+            assert_eq!(mem.read_u32(sp(d)), Ok(100 + d));
         }
         // Changes to the stack now reach the registers on return.
-        mem.write_u32(sp(1), 7);
+        mem.write_u32(sp(1), 7).unwrap();
         cpu.restore(&mem).unwrap();
         cpu.restore(&mem).unwrap();
         assert_eq!(cpu.get(16), 7);

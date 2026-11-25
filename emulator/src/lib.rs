@@ -8,11 +8,14 @@ mod elf;
 mod exec;
 mod fpu;
 mod memory;
+mod signal;
 mod syscall;
 
 pub use cpu::{Cpu, Trap};
 pub use memory::Memory;
 pub use syscall::{Errno, Host, Stat, errno};
+
+pub use signal::SIGINT;
 
 pub struct Machine {
     pub cpu: Cpu,
@@ -20,6 +23,7 @@ pub struct Machine {
     /// The initial and current ends of the heap, as brk(2) sees them.
     brk_start: u32,
     brk: u32,
+    signals: signal::Signals,
 }
 
 /// Why [`Machine::run`] returned.
@@ -30,10 +34,9 @@ pub enum Stop {
     /// retries the read.
     NeedInput,
     BudgetUsed,
-    /// A trap that would kill the process with a signal on Linux.
+    /// A trap whose signal has no handler, which ends the program.
     Fault(Trap),
-    /// The program sent itself this signal with kill(2), which, since no
-    /// handlers are installed, ends it.
+    /// A signal whose default action is to end the program.
     Killed(u32),
 }
 
@@ -51,6 +54,7 @@ impl Machine {
             mem,
             brk_start: brk,
             brk,
+            signals: Default::default(),
         })
     }
 
@@ -62,7 +66,17 @@ impl Machine {
         budget: u64,
         mut trace: Option<&mut dyn std::io::Write>,
     ) -> Stop {
-        for _ in 0..budget {
+        // The time between runs is not run time.
+        self.signals.clock_mark = host.clock();
+        for i in 0..budget {
+            if i % 0x10000 == 0 {
+                self.poll_signals(host);
+            }
+            if self.signals.pending & !self.signals.blocked != 0
+                && let Some(stop) = self.deliver_pending()
+            {
+                return stop;
+            }
             if let Some(out) = trace.as_mut()
                 && !self.cpu.annul
             {
@@ -71,17 +85,32 @@ impl Machine {
             let Err(trap) = self.step() else { continue };
             let stop = match trap {
                 Trap::Software(0x10) => self.syscall(host),
-                Trap::Software(3) => self.cpu.flush_windows(&mut self.mem).err().map(Stop::Fault),
-                trap => Some(Stop::Fault(trap)),
+                Trap::Software(3) => match self.cpu.flush_windows(&mut self.mem) {
+                    Ok(()) => {
+                        self.cpu.pc = self.cpu.npc;
+                        self.cpu.npc = self.cpu.npc.wrapping_add(4);
+                        None
+                    }
+                    Err(trap) => self.fault(trap),
+                },
+                trap => self.fault(trap),
             };
             if let Some(stop) = stop {
                 return stop;
             }
-            // Return from the trap to the instruction after the Ticc.
-            self.cpu.pc = self.cpu.npc;
-            self.cpu.npc = self.cpu.npc.wrapping_add(4);
         }
         Stop::BudgetUsed
+    }
+
+    #[cfg(test)]
+    fn new_for_test() -> Machine {
+        Machine {
+            cpu: Cpu::default(),
+            mem: Memory::default(),
+            brk_start: 0,
+            brk: 0,
+            signals: Default::default(),
+        }
     }
 
     /// C.5: executes the instruction at PC, or annuls it. A trap leaves PC
@@ -94,10 +123,13 @@ impl Machine {
             self.cpu.annul = false;
             return Ok(());
         }
-        let instruction = self.mem.read_u32(pc);
-        self.execute(instruction, pc).inspect_err(|_| {
-            self.cpu.pc = pc;
-            self.cpu.npc = npc;
-        })
+        self.mem
+            .read_u32(pc)
+            .map_err(|_| Trap::InstructionAccessException)
+            .and_then(|instruction| self.execute(instruction, pc))
+            .inspect_err(|_| {
+                self.cpu.pc = pc;
+                self.cpu.npc = npc;
+            })
     }
 }

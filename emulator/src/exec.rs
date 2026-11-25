@@ -319,7 +319,7 @@ impl Machine {
         match op3 {
             // C.9 Load Instructions
             0x09 | 0x01 => {
-                let byte = mem.read_u8(address);
+                let byte = mem.read_u8(address)?;
                 cpu.set(
                     rd,
                     if op3 == 0x09 {
@@ -331,7 +331,7 @@ impl Machine {
             }
             0x0a | 0x02 => {
                 check_alignment(address, 2)?;
-                let halfword = mem.read_u16(address);
+                let halfword = mem.read_u16(address)?;
                 cpu.set(
                     rd,
                     if op3 == 0x0a {
@@ -343,66 +343,66 @@ impl Machine {
             }
             0x00 => {
                 check_alignment(address, 4)?;
-                cpu.set(rd, mem.read_u32(address));
+                cpu.set(rd, mem.read_u32(address)?);
             }
             0x03 => {
                 check_alignment(address, 8)?;
-                cpu.set(rd & !1, mem.read_u32(address));
-                cpu.set(rd | 1, mem.read_u32(address.wrapping_add(4)));
+                cpu.set(rd & !1, mem.read_u32(address)?);
+                cpu.set(rd | 1, mem.read_u32(address.wrapping_add(4))?);
             }
             0x20 => {
                 check_alignment(address, 4)?;
-                cpu.f[rd as usize] = mem.read_u32(address);
+                cpu.f[rd as usize] = mem.read_u32(address)?;
             }
             0x23 => {
                 check_alignment(address, 4)?;
                 if rd & 1 != 0 {
                     return Err(fpu::invalid_fp_register(cpu));
                 }
-                cpu.f[rd as usize] = mem.read_u32(address);
-                cpu.f[rd as usize + 1] = mem.read_u32(address.wrapping_add(4));
+                cpu.f[rd as usize] = mem.read_u32(address)?;
+                cpu.f[rd as usize + 1] = mem.read_u32(address.wrapping_add(4))?;
             }
             0x21 => {
                 check_alignment(address, 4)?;
-                cpu.fsr = fpu::load_fsr(cpu.fsr, mem.read_u32(address));
+                cpu.fsr = fpu::load_fsr(cpu.fsr, mem.read_u32(address)?);
             }
 
             // C.9 Store Instructions
-            0x05 => mem.write_u8(address, cpu.get(rd) as u8),
+            0x05 => mem.write_u8(address, cpu.get(rd) as u8)?,
             0x06 => {
                 check_alignment(address, 2)?;
-                mem.write_u16(address, cpu.get(rd) as u16);
+                mem.write_u16(address, cpu.get(rd) as u16)?;
             }
             0x04 => {
                 check_alignment(address, 4)?;
-                mem.write_u32(address, cpu.get(rd));
+                mem.write_u32(address, cpu.get(rd))?;
             }
             0x07 => {
                 check_alignment(address, 8)?;
-                mem.write_u32(address, cpu.get(rd & !1));
-                mem.write_u32(address.wrapping_add(4), cpu.get(rd | 1));
+                mem.write_u32(address, cpu.get(rd & !1))?;
+                mem.write_u32(address.wrapping_add(4), cpu.get(rd | 1))?;
             }
             0x24 => {
                 check_alignment(address, 4)?;
-                mem.write_u32(address, cpu.f[rd as usize]);
+                mem.write_u32(address, cpu.f[rd as usize])?;
             }
             0x27 => {
                 check_alignment(address, 4)?;
                 if rd & 1 != 0 {
                     return Err(fpu::invalid_fp_register(cpu));
                 }
-                mem.write_u32(address, cpu.f[rd as usize]);
-                mem.write_u32(address.wrapping_add(4), cpu.f[rd as usize + 1]);
+                mem.write_u32(address, cpu.f[rd as usize])?;
+                mem.write_u32(address.wrapping_add(4), cpu.f[rd as usize + 1])?;
             }
             0x25 => {
                 check_alignment(address, 4)?;
-                mem.write_u32(address, cpu.fsr);
+                mem.write_u32(address, cpu.fsr)?;
             }
 
             // C.9 Atomic Load-Store Unsigned Byte Instructions
             0x0d => {
-                let byte = mem.read_u8(address);
-                mem.write_u8(address, 0xff);
+                let byte = mem.read_u8(address)?;
+                mem.write_u8(address, 0xff)?;
                 cpu.set(rd, byte as u32);
             }
 
@@ -410,8 +410,8 @@ impl Machine {
             0x0f => {
                 check_alignment(address, 4)?;
                 let temp = cpu.get(rd);
-                let word = mem.read_u32(address);
-                mem.write_u32(address, temp);
+                let word = mem.read_u32(address)?;
+                mem.write_u32(address, temp)?;
                 cpu.set(rd, word);
             }
 
@@ -430,16 +430,10 @@ impl Machine {
 #[cfg(test)]
 mod tests {
     use crate::Machine;
-    use crate::cpu::{Cpu, Trap};
-    use crate::memory::Memory;
+    use crate::cpu::Trap;
 
     fn machine() -> Machine {
-        Machine {
-            cpu: Cpu::default(),
-            mem: Memory::default(),
-            brk_start: 0,
-            brk: 0,
-        }
+        Machine::new_for_test()
     }
 
     /// op3 %g1, %g2, %g3

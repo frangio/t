@@ -3,7 +3,7 @@
 //! the carry flag set. They are the ones in runtime/linux.h.
 
 use crate::elf::{STACK_SIZE, STACK_TOP};
-use crate::memory::PAGE_SIZE;
+use crate::memory::{Fault, PAGE_SIZE};
 use crate::{Machine, Stop};
 
 pub type Errno = u32;
@@ -13,10 +13,12 @@ pub mod errno {
     use super::Errno;
     pub const EPERM: Errno = 1;
     pub const ENOENT: Errno = 2;
+    pub const EINTR: Errno = 4;
     pub const EIO: Errno = 5;
     pub const EBADF: Errno = 9;
     pub const EAGAIN: Errno = 11;
     pub const EACCES: Errno = 13;
+    pub const EFAULT: Errno = 14;
     pub const EEXIST: Errno = 17;
     pub const ENOTDIR: Errno = 20;
     pub const EISDIR: Errno = 21;
@@ -68,63 +70,99 @@ pub trait Host {
     fn stat(&mut self, path: &[u8]) -> Result<Stat, Errno>;
     fn fsync(&mut self, fd: u32) -> Result<(), Errno>;
     fn getpid(&mut self) -> u32;
+    /// Microseconds since some fixed time, for the interval timers.
+    fn clock(&mut self) -> u64;
+    /// The signals sent to the program from outside since the last call,
+    /// such as SIGINT for Ctrl-C, as a set with bit n - 1 for signal n.
+    fn signals(&mut self) -> u32;
 }
 
 impl Machine {
-    /// Makes the system call the processor trapped for. Returns why the
-    /// machine must stop, if it must.
+    /// Makes the system call the processor trapped for, and returns past
+    /// the trap. Returns why the machine must stop, if it must.
     pub(crate) fn syscall(&mut self, host: &mut dyn Host) -> Option<Stop> {
-        let [a, b, c] = [8, 9, 10].map(|r| self.cpu.get(r));
-        let path = |addr| self.mem.read_cstr(addr);
+        let [a, b, c, d] = [8, 9, 10, 11].map(|r| self.cpu.get(r));
+        self.signals.waiting = false;
+        let path = |addr| self.mem.read_cstr(addr).map_err(Errno::from);
         let result = match self.cpu.get(1) {
             1 | 188 => return Some(Stop::Exited(a as u8)), // exit, exit_group
             3 => {
                 let mut buf = vec![0; c.min(1 << 16) as usize];
-                match host.read(a, &mut buf) {
-                    Err(EAGAIN) => return Some(Stop::NeedInput),
-                    result => result.map(|n| {
-                        self.mem.write_bytes(b, &buf[..n]);
-                        n as u32
+                self.run_time(host);
+                let result = host.read(a, &mut buf);
+                // Time spent waiting is not run time.
+                self.signals.clock_mark = host.clock();
+                match result {
+                    // Make the call again when there is input, or after a
+                    // signal's handler if it has SA_RESTART.
+                    Err(EAGAIN) => {
+                        self.signals.waiting = true;
+                        return Some(Stop::NeedInput);
+                    }
+                    Err(EINTR) => {
+                        self.signals.waiting = true;
+                        self.poll_signals(host);
+                        return None;
+                    }
+                    result => result.and_then(|n| {
+                        self.mem.write_bytes(b, &buf[..n])?;
+                        Ok(n as u32)
                     }),
                 }
             }
             4 => {
                 let mut buf = vec![0; c as usize];
-                self.mem.read_bytes(b, &mut buf);
-                host.write(a, &buf).map(|n| n as u32)
+                self.mem
+                    .read_bytes(b, &mut buf)
+                    .map_err(Errno::from)
+                    .and_then(|()| host.write(a, &buf).map(|n| n as u32))
             }
-            5 => host.open(&path(a), b, c),
+            5 => path(a).and_then(|p| host.open(&p, b, c)),
             6 => host.close(a).map(|()| 0),
-            9 => host.link(&path(a), &path(b)).map(|()| 0),
-            10 => host.unlink(&path(a)).map(|()| 0),
-            12 => host.chdir(&path(a)).map(|()| 0),
+            9 => path(a)
+                .and_then(|from| host.link(&from, &path(b)?))
+                .map(|()| 0),
+            10 => path(a).and_then(|p| host.unlink(&p)).map(|()| 0),
+            12 => path(a).and_then(|p| host.chdir(&p)).map(|()| 0),
             17 => Ok(self.set_brk(a)),
             19 => host.lseek(a, b as i32, c),
             20 => Ok(host.getpid()),
             37 => {
-                if b == 0 {
-                    Ok(0)
-                } else if a == host.getpid() {
-                    return Some(Stop::Killed(b));
-                } else {
+                if b > 32 {
+                    Err(EINVAL)
+                } else if a != host.getpid() {
                     Err(EPERM)
+                } else {
+                    if b != 0 {
+                        self.raise(b);
+                    }
+                    Ok(0)
                 }
             }
-            38 => host.stat(&path(a)).map(|st| {
-                self.write_stat(b, &st);
-                0
-            }),
+            38 => path(a)
+                .and_then(|p| host.stat(&p))
+                .and_then(|st| Ok(self.write_stat(b, &st).map(|()| 0)?)),
             54 => Err(ENOTTY), // ioctl: no file is a terminal
             74 => Ok(0),       // mprotect: memory is not protected
+            83 => self.setitimer(host, a, b, c),
+            86 => self.getitimer(host, a, b),
             95 => host.fsync(a).map(|()| 0),
+            102 => self.sigaction(a, b, c, self.cpu.get(12)),
+            103 => self.sigprocmask(a, b, c, d),
             119 => host.getcwd().and_then(|cwd| {
                 if cwd.len() as u32 >= b {
                     return Err(ERANGE);
                 }
-                self.mem.write_bytes(a, &cwd);
-                self.mem.write_u8(a + cwd.len() as u32, 0);
+                self.mem.write_bytes(a, &cwd)?;
+                self.mem.write_u8(a + cwd.len() as u32, 0)?;
                 Ok(cwd.len() as u32 + 1)
             }),
+            216 => {
+                return match self.sigreturn() {
+                    Ok(()) => None,
+                    Err(trap) => self.fault(trap),
+                };
+            }
             _ => Err(ENOSYS),
         };
         let (value, failed) = match result {
@@ -133,6 +171,8 @@ impl Machine {
         };
         self.cpu.set(8, value);
         self.cpu.c = failed;
+        self.cpu.pc = self.cpu.npc;
+        self.cpu.npc = self.cpu.npc.wrapping_add(4);
         None
     }
 
@@ -142,13 +182,14 @@ impl Machine {
         if end >= self.brk_start && end <= STACK_TOP - STACK_SIZE {
             // Freed pages read as zeros when the heap grows again.
             self.mem.unmap(end, self.brk.next_multiple_of(PAGE_SIZE));
+            self.mem.heap.end = end.next_multiple_of(PAGE_SIZE);
             self.brk = end;
         }
         self.brk
     }
 
-    fn write_stat(&mut self, addr: u32, st: &Stat) {
-        self.mem.write_bytes(addr, &[0; 64]);
+    fn write_stat(&mut self, addr: u32, st: &Stat) -> Result<(), Fault> {
+        self.mem.write_bytes(addr, &[0; 64])?;
         for (offset, value) in [
             (0, st.dev),
             (8, st.mode),
@@ -157,7 +198,7 @@ impl Machine {
             (14, st.gid),
             (16, st.rdev),
         ] {
-            self.mem.write_u16(addr + offset, value as u16);
+            self.mem.write_u16(addr + offset, value as u16)?;
         }
         for (offset, value) in [
             (4, st.ino),
@@ -168,7 +209,8 @@ impl Machine {
             (48, st.blksize),
             (52, st.blocks),
         ] {
-            self.mem.write_u32(addr + offset, value);
+            self.mem.write_u32(addr + offset, value)?;
         }
+        Ok(())
     }
 }

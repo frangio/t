@@ -1,19 +1,30 @@
-//! The 32-bit address space: big-endian, in pages that are created, zeroed,
-//! on first write. Nothing is ever unmapped except the top of the heap.
+//! The 32-bit address space: big-endian, in pages. The loaded segments are
+//! mapped when loaded; the heap and the stack are mapped page by page, as
+//! zeros, when first touched. Any other access is a fault.
+
+use std::ops::Range;
 
 const PAGE_BITS: u32 = 12;
 pub const PAGE_SIZE: u32 = 1 << PAGE_BITS;
 
 type Page = [u8; PAGE_SIZE as usize];
 
+/// An access to an address that is not mapped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fault;
+
 pub struct Memory {
     pages: Vec<Option<Box<Page>>>,
+    pub heap: Range<u32>,
+    pub stack: Range<u32>,
 }
 
 impl Default for Memory {
     fn default() -> Self {
         Memory {
             pages: vec![None; 1 << (32 - PAGE_BITS)],
+            heap: 0..0,
+            stack: 0..0,
         }
     }
 }
@@ -23,70 +34,93 @@ fn offset(addr: u32) -> usize {
 }
 
 impl Memory {
-    fn page_mut(&mut self, addr: u32) -> &mut Page {
-        self.pages[(addr >> PAGE_BITS) as usize]
-            .get_or_insert_with(|| Box::new([0; PAGE_SIZE as usize]))
+    fn zero_filled(&self, addr: u32) -> bool {
+        self.heap.contains(&addr) || self.stack.contains(&addr)
+    }
+
+    fn page_mut(&mut self, addr: u32) -> Result<&mut Page, Fault> {
+        let zero_filled = self.zero_filled(addr);
+        match &mut self.pages[(addr >> PAGE_BITS) as usize] {
+            Some(page) => Ok(&mut **page),
+            page if zero_filled => Ok(page.insert(Box::new([0; PAGE_SIZE as usize]))),
+            None => Err(Fault),
+        }
     }
 
     /// Reads N bytes at addr, which must not cross a page: the CPU only
     /// makes aligned accesses.
-    fn read<const N: usize>(&self, addr: u32) -> [u8; N] {
+    fn read<const N: usize>(&self, addr: u32) -> Result<[u8; N], Fault> {
         match &self.pages[(addr >> PAGE_BITS) as usize] {
-            Some(page) => page[offset(addr)..][..N].try_into().unwrap(),
-            None => [0; N],
+            Some(page) => Ok(page[offset(addr)..][..N].try_into().unwrap()),
+            None if self.zero_filled(addr) => Ok([0; N]),
+            None => Err(Fault),
         }
     }
 
-    fn write<const N: usize>(&mut self, addr: u32, bytes: [u8; N]) {
-        self.page_mut(addr)[offset(addr)..][..N].copy_from_slice(&bytes);
+    fn write<const N: usize>(&mut self, addr: u32, bytes: [u8; N]) -> Result<(), Fault> {
+        self.page_mut(addr)?[offset(addr)..][..N].copy_from_slice(&bytes);
+        Ok(())
     }
 
-    pub fn read_u8(&self, addr: u32) -> u8 {
-        self.read::<1>(addr)[0]
+    pub fn read_u8(&self, addr: u32) -> Result<u8, Fault> {
+        Ok(self.read::<1>(addr)?[0])
     }
 
-    pub fn read_u16(&self, addr: u32) -> u16 {
-        u16::from_be_bytes(self.read(addr))
+    pub fn read_u16(&self, addr: u32) -> Result<u16, Fault> {
+        self.read(addr).map(u16::from_be_bytes)
     }
 
-    pub fn read_u32(&self, addr: u32) -> u32 {
-        u32::from_be_bytes(self.read(addr))
+    pub fn read_u32(&self, addr: u32) -> Result<u32, Fault> {
+        self.read(addr).map(u32::from_be_bytes)
     }
 
-    pub fn write_u8(&mut self, addr: u32, value: u8) {
-        self.write(addr, [value]);
+    pub fn write_u8(&mut self, addr: u32, value: u8) -> Result<(), Fault> {
+        self.write(addr, [value])
     }
 
-    pub fn write_u16(&mut self, addr: u32, value: u16) {
-        self.write(addr, value.to_be_bytes());
+    pub fn write_u16(&mut self, addr: u32, value: u16) -> Result<(), Fault> {
+        self.write(addr, value.to_be_bytes())
     }
 
-    pub fn write_u32(&mut self, addr: u32, value: u32) {
-        self.write(addr, value.to_be_bytes());
+    pub fn write_u32(&mut self, addr: u32, value: u32) -> Result<(), Fault> {
+        self.write(addr, value.to_be_bytes())
     }
 
-    pub fn read_bytes(&self, addr: u32, buf: &mut [u8]) {
+    pub fn read_bytes(&self, addr: u32, buf: &mut [u8]) -> Result<(), Fault> {
         for (i, b) in buf.iter_mut().enumerate() {
-            *b = self.read_u8(addr.wrapping_add(i as u32));
+            *b = self.read_u8(addr.wrapping_add(i as u32))?;
         }
+        Ok(())
     }
 
-    pub fn write_bytes(&mut self, addr: u32, data: &[u8]) {
+    pub fn write_bytes(&mut self, addr: u32, data: &[u8]) -> Result<(), Fault> {
         for (i, &b) in data.iter().enumerate() {
-            self.write_u8(addr.wrapping_add(i as u32), b);
+            self.write_u8(addr.wrapping_add(i as u32), b)?;
         }
+        Ok(())
     }
 
     /// The NUL-terminated string at addr, without the NUL.
-    pub fn read_cstr(&self, addr: u32) -> Vec<u8> {
-        (0..)
-            .map(|i| self.read_u8(addr.wrapping_add(i)))
-            .take_while(|&b| b != 0)
-            .collect()
+    pub fn read_cstr(&self, addr: u32) -> Result<Vec<u8>, Fault> {
+        let mut s = Vec::new();
+        for i in 0.. {
+            match self.read_u8(addr.wrapping_add(i))? {
+                0 => break,
+                b => s.push(b),
+            }
+        }
+        Ok(s)
     }
 
-    /// Discards the pages that lie entirely within [start, end), so that
-    /// they read as zeros again.
+    /// Maps the pages that cover [start, end), as zeros.
+    pub fn map(&mut self, start: u32, end: u32) {
+        for page in &mut self.pages[(start >> PAGE_BITS) as usize..end.div_ceil(PAGE_SIZE) as usize]
+        {
+            page.get_or_insert_with(|| Box::new([0; PAGE_SIZE as usize]));
+        }
+    }
+
+    /// Discards the pages that lie entirely within [start, end).
     pub fn unmap(&mut self, start: u32, end: u32) {
         let first = start.div_ceil(PAGE_SIZE) as usize;
         let last = (end / PAGE_SIZE) as usize;

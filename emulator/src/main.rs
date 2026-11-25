@@ -12,8 +12,17 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
-use emulator::{Errno, Host, Machine, Stat, Stop, errno::*};
+use emulator::{Errno, Host, Machine, SIGINT, Stat, Stop, errno::*};
+
+/// Set when the emulator gets SIGINT, to pass it on to the program.
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn interrupt(_: libc::c_int) {
+    INTERRUPTED.store(true, Ordering::Relaxed);
+}
 
 enum Fd {
     Stdin,
@@ -24,6 +33,7 @@ enum Fd {
 
 struct Native {
     fds: Vec<Option<Fd>>,
+    start: Instant,
 }
 
 fn path(p: &[u8]) -> &Path {
@@ -43,6 +53,7 @@ fn errno(e: io::Error) -> Errno {
         ErrorKind::StorageFull => ENOSPC,
         ErrorKind::NotSeekable => ESPIPE,
         ErrorKind::InvalidFilename => ENAMETOOLONG,
+        ErrorKind::Interrupted => EINTR,
         _ => EIO,
     }
 }
@@ -59,7 +70,11 @@ impl Native {
 impl Host for Native {
     fn read(&mut self, fd: u32, buf: &mut [u8]) -> Result<usize, Errno> {
         match self.fd(fd)? {
-            Fd::Stdin => io::stdin().read(buf),
+            // Not io::stdin(), which reads ahead and retries on EINTR.
+            Fd::Stdin => match unsafe { libc::read(0, buf.as_mut_ptr().cast(), buf.len()) } {
+                -1 => Err(io::Error::last_os_error()),
+                n => Ok(n as usize),
+            },
             Fd::File(f) => f.read(buf),
             _ => return Err(EBADF),
         }
@@ -169,6 +184,18 @@ impl Host for Native {
     fn getpid(&mut self) -> u32 {
         std::process::id()
     }
+
+    fn clock(&mut self) -> u64 {
+        self.start.elapsed().as_micros() as u64
+    }
+
+    fn signals(&mut self) -> u32 {
+        if INTERRUPTED.swap(false, Ordering::Relaxed) {
+            1 << (SIGINT - 1)
+        } else {
+            0
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -192,8 +219,15 @@ fn main() -> ExitCode {
     let envp: Vec<&[u8]> = env.iter().map(Vec::as_slice).collect();
     let mut machine = Machine::new(&image, &argv, &envp).unwrap_or_else(|e| fail(&e));
 
+    // Without SA_RESTART, so that SIGINT interrupts a read from the terminal.
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = interrupt as *const () as libc::sighandler_t;
+        libc::sigaction(libc::SIGINT, &action, std::ptr::null_mut());
+    }
     let mut host = Native {
         fds: vec![Some(Fd::Stdin), Some(Fd::Stdout), Some(Fd::Stderr)],
+        start: Instant::now(),
     };
     loop {
         let out = trace.as_mut().map(|t| t as &mut dyn Write);

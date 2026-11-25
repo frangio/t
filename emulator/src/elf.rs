@@ -49,33 +49,33 @@ pub fn load(
             continue; // not PT_LOAD
         }
         let (offset, vaddr, filesz, memsz) = (field(1)?, field(2)?, field(4)?, field(5)?);
+        mem.map(vaddr, vaddr + memsz);
         let data = image
             .get(offset as usize..(offset + filesz) as usize)
             .ok_or_else(truncated)?;
-        mem.write_bytes(vaddr, data);
+        mem.write_bytes(vaddr, data).unwrap();
         low = low.min(vaddr & !(PAGE_SIZE - 1));
         end = end.max(vaddr + memsz);
     }
 
+    let too_big = |_| "the arguments and environment do not fit on the stack".to_string();
+    mem.stack = STACK_TOP - STACK_SIZE..STACK_TOP;
     // The strings go at the top: the file name, which qemu takes from
     // argv[0], then the environment and the arguments.
     let mut p = STACK_TOP - 8;
-    let mut push_strings = |strings: &[&[u8]]| {
-        let mut addrs: Vec<u32> = strings
-            .iter()
-            .rev()
-            .map(|s| {
-                p -= s.len() as u32 + 1;
-                mem.write_bytes(p, s);
-                p
-            })
-            .collect();
+    let mut push_strings = |strings: &[&[u8]]| -> Result<Vec<u32>, String> {
+        let mut addrs = Vec::new();
+        for s in strings.iter().rev() {
+            p -= s.len() as u32 + 1;
+            mem.write_bytes(p, s).map_err(too_big)?;
+            addrs.push(p);
+        }
         addrs.reverse();
-        addrs
+        Ok(addrs)
     };
-    let execfn = push_strings(&argv[..1])[0];
-    let envp = push_strings(envp);
-    let argv = push_strings(argv);
+    let execfn = push_strings(&argv[..1])?[0];
+    let envp = push_strings(envp)?;
+    let argv = push_strings(argv)?;
 
     // AT_RANDOM's 16 bytes, left zero.
     let random = (p & !15) - 16;
@@ -109,12 +109,15 @@ pub fn load(
         .collect();
     let argc_addr = (random - 4 * words.len() as u32) & !15;
     for (i, &w) in words.iter().enumerate() {
-        mem.write_u32(argc_addr + 4 * i as u32, w);
+        mem.write_u32(argc_addr + 4 * i as u32, w)
+            .map_err(too_big)?;
     }
+    let brk = end.next_multiple_of(PAGE_SIZE);
+    mem.heap = brk..brk;
 
     Ok(Loaded {
         entry,
         sp: argc_addr - 64,
-        brk: end.next_multiple_of(PAGE_SIZE),
+        brk,
     })
 }
