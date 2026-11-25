@@ -44,8 +44,13 @@ build:
 check: build/t.elf
 	TSYSTEM=$(abspath tsystem) sh tools/test-repl.sh qemu-sparc $(abspath build/t.elf)
 
+# The same test with our emulator in place of qemu-sparc.
+check-emulator: build/t.elf
+	cargo build --release --manifest-path emulator/Cargo.toml
+	TSYSTEM=$(abspath tsystem) sh tools/test-repl.sh $(abspath emulator/target/release/emulator) $(abspath build/t.elf)
+
 clean:
 	rm -rf build
 
-.PHONY: check clean
+.PHONY: check check-emulator clean
 .DELETE_ON_ERROR:

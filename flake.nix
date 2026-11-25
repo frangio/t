@@ -42,6 +42,14 @@
         '';
       };
 
+      # Our SPARC Linux emulator, which runs t.elf natively.
+      emulator = pkgs.rustPlatform.buildRustPackage {
+        pname = "emulator";
+        version = "0.1.0";
+        src = ./emulator;
+        cargoLock.lockFile = ./emulator/Cargo.lock;
+      };
+
       # T: t.elf run under QEMU's SPARC user mode emulator, with T's
       # startup fixes in TSYSTEM.
       t = pkgs.writeShellScriptBin "t" ''
@@ -51,18 +59,31 @@
     in
     {
       packages.${system} = {
-        inherit t-elf t;
+        inherit t-elf t emulator;
         default = t;
       };
 
-      checks.${system}.repl = pkgs.runCommand "t-test-repl" { } ''
-        sh ${./tools/test-repl.sh} ${t}/bin/t
-        touch $out
-      '';
+      checks.${system} = {
+        repl = pkgs.runCommand "t-test-repl" { } ''
+          sh ${./tools/test-repl.sh} ${t}/bin/t
+          touch $out
+        '';
 
-      # The environment t.elf builds in, for `make` and `make check`.
+        repl-emulator = pkgs.runCommand "t-test-repl-emulator" { } ''
+          TSYSTEM=${./tsystem} sh ${./tools/test-repl.sh} ${emulator}/bin/emulator ${t-elf}/t.elf
+          touch $out
+        '';
+      };
+
+      # The environment t.elf builds in, for `make` and `make check`, with
+      # cargo for the emulator and a native C compiler to link it.
       devShells.${system}.default = t-elf.overrideAttrs (old: {
-        nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.qemu-user ];
+        nativeBuildInputs = old.nativeBuildInputs ++ [
+          pkgs.qemu-user
+          pkgs.cargo
+          pkgs.rustc
+          pkgs.stdenv.cc
+        ];
       });
     };
 }
