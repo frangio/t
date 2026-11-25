@@ -1,8 +1,8 @@
 /*
- * System calls, on top of Linux. These serve both newlib (which calls
- * read, write, sbrk and so on) and xt, whose SunOS system calls map onto
- * Linux/SPARC ones almost unchanged: the call numbers, open flags, errno
- * values and struct stat layout are the same.
+ * System calls, on top of Linux: first those xt imports, whose SunOS
+ * versions map onto Linux/SPARC ones almost unchanged (the call numbers,
+ * open flags, errno values and struct stat layout are the same), then the
+ * ones only newlib needs. read and write are in linux.S.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -45,11 +45,6 @@ int close(int fd)
 	return SYSCALL(LINUX_close, fd, 0, 0);
 }
 
-off_t lseek(int fd, off_t offset, int whence)
-{
-	return SYSCALL(LINUX_lseek, fd, offset, whence);
-}
-
 int link(const char *from, const char *to)
 {
 	return SYSCALL(LINUX_link, from, to, 0);
@@ -70,38 +65,10 @@ int fsync(int fd)
 	return SYSCALL(LINUX_fsync, fd, 0, 0);
 }
 
-pid_t getpid(void)
-{
-	return SYSCALL(LINUX_getpid, 0, 0, 0);
-}
-
-int kill(pid_t pid, int sig)
-{
-	return SYSCALL(LINUX_kill, pid, sig, 0);
-}
-
 _Noreturn void _exit(int status)
 {
 	for (;;)
 		linux_syscall(LINUX_exit_group, status, 0, 0, 0, 0);
-}
-
-/*
- * newlib only uses fstat and isatty to choose buffering for its streams,
- * and only on stdin, stdout and stderr: report terminals.
- */
-int fstat(int fd, struct stat *st)
-{
-	(void)fd;
-	memset(st, 0, sizeof *st);
-	st->st_mode = S_IFCHR;
-	return 0;
-}
-
-int isatty(int fd)
-{
-	(void)fd;
-	return 1;
 }
 
 /*
@@ -156,4 +123,39 @@ char *sunos_getwd(char *buf)
 		return NULL;
 	}
 	return buf;
+}
+
+/* Only newlib calls these. */
+
+off_t lseek(int fd, off_t offset, int whence)
+{
+	return SYSCALL(LINUX_lseek, fd, offset, whence);
+}
+
+pid_t getpid(void)
+{
+	return SYSCALL(LINUX_getpid, 0, 0, 0);
+}
+
+int kill(pid_t pid, int sig)
+{
+	return SYSCALL(LINUX_kill, pid, sig, 0);
+}
+
+/*
+ * newlib only uses fstat and isatty to choose buffering for its streams,
+ * and only on stdin, stdout and stderr: report terminals.
+ */
+int fstat(int fd, struct stat *st)
+{
+	(void)fd;
+	memset(st, 0, sizeof *st);
+	st->st_mode = S_IFCHR;
+	return 0;
+}
+
+int isatty(int fd)
+{
+	(void)fd;
+	return 1;
 }
