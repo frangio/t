@@ -75,8 +75,6 @@ static const struct import imports[] = {
 	{ "__ctype_", (void *)sunos_ctype },
 	{ "__iob", sunos_iob },
 	{ "_errno", &sunos_errno },
-	{ "_fp_accrued_exceptions", &sunos_fp_accrued_exceptions },
-	{ "_fp_direction", &sunos_fp_direction },
 	{ "_sys_errlist", (void *)sunos_sys_errlist },
 
 	/* Processes */

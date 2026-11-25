@@ -52,10 +52,6 @@ struct sunos_passwd *sunos_getpwnam(const char *name);
 int sunos_nlist(const char *file, void *nl);
 int sunos_system(const char *command);
 
-/* State that Sun's libm, still inside xt, keeps in libc. */
-extern int sunos_fp_direction;
-extern int sunos_fp_accrued_exceptions;
-
 /* Integer arithmetic routines (arith.S). */
 int sunos_mul(int, int) __asm__(".mul");
 int sunos_div(int, int) __asm__(".div");

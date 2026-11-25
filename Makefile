@@ -9,11 +9,12 @@ CFLAGS  = -std=gnu11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sectio
 # The stack stays executable, as it was on SunOS.
 LDFLAGS = -T runtime/t.ld -z max-page-size=0x1000 -z execstack \
           --gc-sections --no-warn-rwx-segments
-# newlib, and compiler-rt's builtins, which it also installs as libgcc.a.
-LIBS    = -lc -lgcc
+# newlib's libm and libc, and compiler-rt's builtins, which it also installs
+# as libgcc.a.
+LIBS    = -lm -lc -lgcc
 
 SRCS = crt0.S start.c link.c \
-       arith.S ctype.c errlist.c libm.c signal.c stdio.c syscalls.c \
+       arith.S ctype.c errlist.c signal.c stdio.c syscalls.c \
        unsupported.c users.c linux.c
 OBJS = $(addprefix build/,$(addsuffix .o,$(basename $(SRCS)))) build/xt.o
 
