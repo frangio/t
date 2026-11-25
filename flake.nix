@@ -1,13 +1,11 @@
 {
   description = "T 3.1, Yale's Scheme dialect, running on modern machines";
 
-  # Pinned to the revision whose clang and QEMU are in cache.nixos.org.
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/619c39f6eac5d1ed6b8f073a9414baf7034b2356";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
   outputs =
     { self, nixpkgs }:
     let
-      # The only host this has been tested on.
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
       packages = import ./nix { inherit pkgs; };
