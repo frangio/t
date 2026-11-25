@@ -46,10 +46,8 @@ sunos_sigtramp:
 	st	%o0, [%o2 + 28]		! sc_o0
 	st	%g0, [%o2 + 32]		! sc_wbcnt: no windows saved here
 
-	sll	%l0, 2, %o0		! sunos_sigvecs[signal].sv_handler
-	sll	%l0, 3, %o1
-	add	%o0, %o1, %o0
-	set	sunos_sigvecs, %o1
+	sll	%l0, 2, %o0		! sunos_handlers[signal]
+	set	sunos_handlers, %o1
 	ld	[%o1 + %o0], %o4
 	mov	%l0, %o0
 	mov	%g0, %o1

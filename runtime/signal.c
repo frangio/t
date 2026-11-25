@@ -16,8 +16,12 @@ struct sunos_sigvec {
 	int sv_flags;
 };
 
-/* T's handlers, which sunos_sigtramp calls. */
-struct sunos_sigvec sunos_sigvecs[SUNOS_NSIG];
+/*
+ * The T handler of each signal whose Linux handler is sunos_sigtramp, which
+ * it calls: the one part of a sigvec that Linux does not keep, since it
+ * has sunos_sigtramp in its place.
+ */
+void (*sunos_handlers[SUNOS_NSIG])(int);
 
 void sunos_sigtramp(int sig);
 
@@ -31,12 +35,17 @@ struct linux_sigaction {
 
 int sunos_sigvec(int sig, const struct sunos_sigvec *nsv, struct sunos_sigvec *osv)
 {
+	struct linux_sigaction sa, old;
+	void (*handler)(int);
+	unsigned long all[2] = { ~0ul, ~0ul }, mask[2];
+	long result;
+
 	if (sig <= 0 || sig >= SUNOS_NSIG) {
 		sunos_errno = SUNOS_EINVAL;
 		return -1;
 	}
-	if (nsv != NULL) {
-		struct linux_sigaction sa = {
+	if (nsv != NULL)
+		sa = (struct linux_sigaction){
 			/* SIG_DFL and SIG_IGN are 0 and 1 on both. */
 			.sa_handler = (uintptr_t)nsv->sv_handler <= 1 ? nsv->sv_handler
 								     : sunos_sigtramp,
@@ -44,14 +53,35 @@ int sunos_sigvec(int sig, const struct sunos_sigvec *nsv, struct sunos_sigvec *o
 			.sa_flags = nsv->sv_flags ^ LINUX_SA_RESTART,
 			.sa_mask = { nsv->sv_mask },
 		};
-		if (linux_check(linux_syscall(LINUX_rt_sigaction, sig, (long)&sa, 0,
-					      0, sizeof sa.sa_mask)) < 0)
-			return -1;
-	}
+
+	/*
+	 * With every signal blocked, none, pending or new, reaches
+	 * sunos_sigtramp until Linux's handler and sunos_handlers agree
+	 * again, whether rt_sigaction succeeds or fails.
+	 */
+	if (linux_check(linux_syscall(LINUX_rt_sigprocmask, LINUX_SIG_BLOCK,
+				      (long)all, (long)mask, sizeof mask, 0)) < 0)
+		return -1;
+	handler = sunos_handlers[sig];
+	if (nsv != NULL && sa.sa_handler == sunos_sigtramp)
+		sunos_handlers[sig] = nsv->sv_handler;
+	result = linux_syscall(LINUX_rt_sigaction, sig, nsv != NULL ? (long)&sa : 0,
+			       (long)&old, 0, sizeof sa.sa_mask);
+	if (result < 0)
+		sunos_handlers[sig] = handler;
+	linux_syscall(LINUX_rt_sigprocmask, LINUX_SIG_SETMASK, (long)mask, 0,
+		      sizeof mask, 0);
+	if (linux_check(result) < 0)
+		return -1;
+
+	/* Linux's disposition, which it resets on delivery with SV_RESETHAND. */
 	if (osv != NULL)
-		*osv = sunos_sigvecs[sig];
-	if (nsv != NULL)
-		sunos_sigvecs[sig] = *nsv;
+		*osv = (struct sunos_sigvec){
+			.sv_handler = old.sa_handler == sunos_sigtramp ? handler
+								      : old.sa_handler,
+			.sv_mask = old.sa_mask[0],
+			.sv_flags = old.sa_flags ^ LINUX_SA_RESTART,
+		};
 	return 0;
 }
 
