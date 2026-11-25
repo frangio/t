@@ -2,8 +2,8 @@
  * The parts of the SunOS 4 C library that xt was compiled against and that
  * differ from newlib: data layouts xt reads directly, and functions whose
  * SunOS behavior newlib does not have. Everything here is named sunos_*;
- * runtime/link.c maps xt's imports (by their SunOS names) onto these and
- * onto ordinary newlib functions.
+ * tools/aout.py links xt's imports (by their SunOS names) to these and to
+ * ordinary newlib functions.
  */
 #ifndef SUNOS_H
 #define SUNOS_H
@@ -51,10 +51,5 @@ struct sunos_passwd *sunos_getpwnam(const char *name);
 /* Not supported; see unsupported.c. */
 int sunos_nlist(const char *file, void *nl);
 int sunos_system(const char *command);
-
-/* Integer arithmetic routines (arith.S). */
-int sunos_mul(int, int) __asm__(".mul");
-int sunos_div(int, int) __asm__(".div");
-int sunos_rem(int, int) __asm__(".rem");
 
 #endif

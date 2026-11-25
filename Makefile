@@ -13,7 +13,7 @@ LDFLAGS = -T runtime/t.ld -z max-page-size=0x1000 -z execstack \
 # as libgcc.a.
 LIBS    = -lm -lc -lgcc
 
-SRCS = crt0.S link.c \
+SRCS = crt0.S start.c \
        arith.S ctype.c errlist.c signal.c sigtramp.S stdio.c syscalls.c \
        unsupported.c users.c linux.S
 OBJS = $(addprefix build/,$(addsuffix .o,$(basename $(SRCS)))) build/xt.o

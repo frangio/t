@@ -10,7 +10,7 @@ ENTRY(_start)
 
 PHDRS
 {
-	xt   PT_LOAD FLAGS(7);	/* rwx: link.c patches xt's text, T runs code in its data */
+	xt   PT_LOAD FLAGS(7);	/* rwx: T runs code in its data */
 	text PT_LOAD FLAGS(5);	/* r-x */
 	data PT_LOAD FLAGS(6);	/* rw- */
 }
