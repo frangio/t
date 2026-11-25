@@ -14,10 +14,14 @@ int sunos_nlist(const char *file, void *nl)
 	return -1;
 }
 
-/* system(3) runs a shell command; there is no SPARC shell to run. */
+/*
+ * system(3) runs a shell command; there is no SPARC shell to run. A null
+ * command asks whether there is a shell.
+ */
 int sunos_system(const char *command)
 {
-	(void)command;
+	if (command == NULL)
+		return 0;
 	sunos_errno = SUNOS_ENOSYS;
 	return -1;
 }
