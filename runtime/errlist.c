@@ -5,7 +5,7 @@
  */
 #include "sunos.h"
 
-const char *const sunos_sys_errlist[128] = {
+const char *const sunos_sys_errlist[136] = {
 	[0] = "Error 0",
 	[1] = "Not owner",
 	[2] = "No such file or directory",
@@ -97,5 +97,5 @@ const char *const sunos_sys_errlist[128] = {
 	[88] = "RFS specific error",
 	[89] = "Remote address changed",
 	[90] = "Function not implemented",
-	[91 ... 127] = "Unknown error",
+	[91 ... 135] = "Unknown error",
 };
