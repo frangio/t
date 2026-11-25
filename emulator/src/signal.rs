@@ -381,6 +381,17 @@ impl Machine {
         Ok((now, &mut self.signals.timers[which as usize]))
     }
 
+    /// getrusage(2): the user time is the time the program has run, as the
+    /// virtual timer counts it; the rest of the struct rusage is 0.
+    pub(crate) fn getrusage(&mut self, host: &mut dyn Host, addr: u32) -> Result<u32, Errno> {
+        let user = self.signals.run_clock.time(host.clock());
+        let mut rusage = [0u32; 18];
+        rusage[0] = (user / 1_000_000) as u32;
+        rusage[1] = (user % 1_000_000) as u32;
+        self.mem.write_words(addr, &rusage)?;
+        Ok(0)
+    }
+
     /// getitimer(2), into a struct itimerval of { interval, value }, each a
     /// struct timeval of { seconds, microseconds }.
     pub(crate) fn getitimer(

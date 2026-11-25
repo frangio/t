@@ -115,6 +115,17 @@ char *getcwd(char *buf, size_t size)
 	return SYSCALL(LINUX_getcwd, buf, size, 0) < 0 ? NULL : buf;
 }
 
+pid_t getpid(void)
+{
+	return linux_syscall(LINUX_getpid, 0, 0, 0, 0, 0);
+}
+
+/* struct rusage has Linux/SPARC's layout. float.c's profiler clock. */
+int getrusage(int who, void *usage)
+{
+	return SYSCALL(LINUX_getrusage, who, usage, 0);
+}
+
 /* Only newlib calls these. */
 
 /*
@@ -134,10 +145,6 @@ off_t lseek(int fd, off_t offset, int whence)
  * newlib's abort() raises SIGABRT with kill(getpid(), SIGABRT): exit with
  * the status a shell gives a process killed by sig.
  */
-pid_t getpid(void)
-{
-	return 1;
-}
 
 int kill(pid_t pid, int sig)
 {

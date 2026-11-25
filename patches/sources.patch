@@ -1,41 +1,43 @@
-Changes to T 3.1's sources (risc_sources.tar.Z), applied before the build.
-
-The SPARC binary in the distribution was built from slightly newer sources
-than these; it reports edit 13.
-- tsystem.t: make the rebuilt system edit 13, so tfix13.t applies.
-- port_op.t: CHAR-READY? passed UNREAD-CHAR an extra argument.
-
-The rest makes T call Linux's C interface, as the runtime provides it,
-instead of SunOS's:
-- unix_vmport.t: MAYBE-READ-CHAR (and so CHAR-READY?) answers without
-  blocking, asking poll whether input is waiting, as the distributed binary
-  did with ioctl FIONREAD.
-- unix_fault.t: signals with rt_sigaction and rt_sigprocmask and Linux's
-  struct sigaction, instead of sigvec, sigblock and sigsetmask.
+Changes to T 3.1's sources (risc_sources.tar.Z of February 1993, edit 18),
+applied before the build, so that T calls Linux's C interface, as the
+runtime provides it, instead of SunOS's:
+- unix_fault.t, gc_top.t: signals with rt_sigaction and rt_sigprocmask and
+  Linux's struct sigaction, instead of sigvec, sigblock and sigsetmask.
 - sparckernel.t: the interrupt dispatcher reads the interrupted registers
   from Linux's struct pt_regs, which the runtime's t_sigtramp passes,
-  instead of a SunOS sigcontext.
+  instead of a SunOS sigcontext; and no vadvise, SunOS's paging advice.
+- vm_port.t, unix_sparc.t: MAYBE-READ-CHAR (and so CHAR-READY?) asks poll
+  whether input is waiting, instead of ioctl FIONREAD.
 - unix_port.t: getcwd instead of getwd, and $USER instead of getlogin.
 - unix_float.t: sscanf's C99 %lf for SunOS's %F.
 
-diff --git a/sys/port_op.t b/sys/port_op.t
-index 8f8aa3d..77ea874 100644
---- a/sys/port_op.t
-+++ b/sys/port_op.t
-@@ -66,7 +66,7 @@
- (define-operation (char-ready? port)
-   (let ((val (maybe-read-char port)))
-     (cond (val
--           (unread-char port val)
-+           (unread-char port)
-            t)
-           (else nil))))
+diff --git a/sys/gc_top.t b/sys/gc_top.t
+index 34ba858..aae4822 100644
+--- a/sys/gc_top.t
++++ b/sys/gc_top.t
+@@ -112,7 +112,7 @@
+        (system-global slink/area-frontier)))
  
+ (define (really-gc stack gc-frame)
+-  (let* ((mask (unix-sigsetmask #b110011110001011000000000010))
++  (let* ((mask (set-signal-mask #b110011110001011000000000010))
+ 	 (z     *z?*)
+ 	 (noise? (gc-noisily?)))
+     (set *z?* t)
+@@ -135,7 +135,7 @@
+     (set *z?* z)
+     (gc-done)
+     (if noise? (gc-write-line ";GC done"))
+-    (unix-sigsetmask mask)
++    (set-signal-mask mask)
+     (if *gc-problem?* (breakpoint 'really-gc t-implementation-env))))
+ 
+ (define (gc-flip)
 diff --git a/sys/sparckernel.t b/sys/sparckernel.t
-index 0e31304..a1ae0bd 100644
+index 922feb3..ecfb1cb 100644
 --- a/sys/sparckernel.t
 +++ b/sys/sparckernel.t
-@@ -140,7 +140,7 @@
+@@ -140,15 +140,15 @@
  ;;; bit 7 -- interrupts deferred
  ;;; bit 0 -- quit pending
  
@@ -44,8 +46,6 @@ index 0e31304..a1ae0bd 100644
    (lap (signal-handler enable-signals gc-interrupt)
      (load l (d@r %o3 (static *the-slink*)) %o4) ;unit is in a11(i3)
      (load l (d@r %o4 2) %o4)
-@@ -148,9 +148,9 @@
-     (jn= %o5 %o4 %doing-gc)    ; are we doing gc?
      (load l (d@r %o4 slink/saved-sp) %o5)
      (jn= %o5 zero %foreign)
 -    (load l (d@r %o2 24) sp)		;sc_g1 = sp
@@ -56,29 +56,33 @@ index 0e31304..a1ae0bd 100644
      (load l (d@r %o1 (* 4 15)) %o2)	;saved crit-reg (i7)
      (mask ($ 1) %o2 %o5)	; is this the second one?                
      (j= %o5 zero %set-interrupt-flag) ; if not, defer interrupt
-diff --git a/sys/tsystem.t b/sys/tsystem.t
-index dd57948..4df4494 100644
---- a/sys/tsystem.t
-+++ b/sys/tsystem.t
-@@ -73,7 +73,9 @@
-   (initialize-repl))
+@@ -331,13 +331,6 @@ flush-test
+       float)))
  
- (define t-system
--  (create-system 't (fx/ version-number 10) (fx-rem version-number 10) 10
-+  ;; load-and-suspend-system adds 1 to the edit, which makes 13, the edit of
-+;; the distributed SPARC binary, so its fix file, tfix13.t, still applies.
-+  (create-system 't (fx/ version-number 10) (fx-rem version-number 10) 12
-                  initialize-t-system
-                  re-initialize-t-system
-                  (lambda (system)
+ 
+-(define-foreign vadvise ("vadvise" (in rep/integer)) ignore)
++(define (advise-garbage-collecting) nil)
+ 
+-(define-constant VA_NORM 0)
+-(define-constant VA_ANOM 1)
+-
+-(define (advise-garbage-collecting)
+-  (vadvise VA_ANOM))
+-
+-(define (advise-not-garbage-collecting)
+-  (vadvise VA_NORM))
++(define (advise-not-garbage-collecting) nil)
 diff --git a/sys/unix_fault.t b/sys/unix_fault.t
-index 353afe2..23e4bd3 100644
+index e5caeb6..56727d5 100644
 --- a/sys/unix_fault.t
 +++ b/sys/unix_fault.t
-@@ -88,44 +88,66 @@
+@@ -93,44 +93,69 @@
         ((get-handler self type)
          (vref handler-vector type)))))
  
++(define-integrable (set-mask-bit mask n)
++  (fixnum-logior mask (fixnum-ashl 1 (fx- n 1))))
++
 +;;; A Linux/SPARC struct sigaction: handler, flags, restorer and a mask
 +;;; of two words, with SIGINT blocked in the handler. System calls that a
 +;;; signal interrupts restart, as they did with SunOS's sigvec.
@@ -94,7 +98,7 @@ index 353afe2..23e4bd3 100644
 +        (old-action (make-bytev 20)))
 +    (set (mref-integer action 4) %%SA_RESTART)
 +    (set (mref-integer action 8) 0)
-+    (set (mref-integer action 12) (fixnum-ashl 1 (fx- %%SIGINT 1)))
++    (set (mref-integer action 12) (set-mask-bit 0 %%SIGINT))
 +    (set (mref-integer action 16) 0)
      (lambda (type class)
 -      (set (mref-integer sigvec-struct 0)
@@ -116,14 +120,13 @@ index 353afe2..23e4bd3 100644
 +                                                (in rep/integer))
                  rep/integer)
  
- (define-integrable (set-mask-bit mask n)
-   (fixnum-logior mask (fixnum-ashl 1 (fx- n 1))))
+-(define-integrable (set-mask-bit mask n)
+-  (fixnum-logior mask (fixnum-ashl 1 (fx- n 1))))
++;;; Change the signal mask as HOW says, Linux's SIG_BLOCK, SIG_UNBLOCK or
++;;; SIG_SETMASK, with the signals in MASK; return the old mask.
  
 -(define-integrable (clear-mask-bit mask n)
 -  (fixnum-logand (fixnum-lognot (fixnum-ashl 1 (fx- n 1))) mask))
-+;;; Change the signal mask as HOW says, Linux's SIG_BLOCK, SIG_UNBLOCK or
-+;;; SIG_SETMASK, with the signals in MASK; return the old mask.
-+
 +(define-constant %%SIG_BLOCK 1)
 +(define-constant %%SIG_UNBLOCK 2)
 +(define-constant %%SIG_SETMASK 4)
@@ -147,10 +150,12 @@ index 353afe2..23e4bd3 100644
  
  (define (enable-signal sig)
 -  (unix-sigsetmask (clear-mask-bit (unix-sigblock 0) sig)))
--
++  (change-signal-mask %%SIG_UNBLOCK (set-mask-bit 0 sig)))
+ 
 -(define-foreign unix-sigsetmask ("sigsetmask" (in rep/integer))
 -                rep/integer)
-+  (change-signal-mask %%SIG_UNBLOCK (set-mask-bit 0 sig)))
++(define (set-signal-mask mask)
++  (change-signal-mask %%SIG_SETMASK mask))
  
 -(define-foreign unix-sigblock ("sigblock" (in rep/integer))
 +(define-foreign unix-rt-sigprocmask ("rt_sigprocmask" (in rep/integer)
@@ -161,7 +166,7 @@ index 353afe2..23e4bd3 100644
  
  ;;; Standard signal handlers.
 diff --git a/sys/unix_float.t b/sys/unix_float.t
-index 1634262..9a52d6d 100644
+index 2f1e54c..9c33c0e 100644
 --- a/sys/unix_float.t
 +++ b/sys/unix_float.t
 @@ -9,7 +9,7 @@
@@ -212,40 +217,49 @@ index 73e579c..76b4cc2 100644
  
  (define-foreign r-unix-system
    (system (in rep/string command))
-diff --git a/sys/unix_vmport.t b/sys/unix_vmport.t
-index dfcd492..5bf030f 100644
---- a/sys/unix_vmport.t
-+++ b/sys/unix_vmport.t
-@@ -28,8 +28,31 @@
+diff --git a/sys/unix_sparc.t b/sys/unix_sparc.t
+index 1ded0f1..d43237e 100644
+--- a/sys/unix_sparc.t
++++ b/sys/unix_sparc.t
+@@ -6,10 +6,6 @@
  
- ;;; Input
+ (define-constant number-of-signals 27)   ;4.2
  
-+;;; BLOCK? is true when the caller only wants input that is already waiting
-+;;; (MAYBE-READ-CHAR); then return false unless read would not block.
-+
- (define (%VM-READ-BUFFER IOB BLOCK?)
--  (ignore block?)
-+  (if (and block? (not (unix-readable? (iob-channel iob))))
-+      '#f
-+      (%vm-read-buffer-1 iob)))
-+
-+;;; True if read would not block: there is input, or end of file. POLLFD
-+;;; is a struct pollfd: fd, events (POLLIN) and revents.
-+
-+(define unix-readable?
-+  (let ((pollfd (make-bytev 8)))
-+    (lambda (channel)
-+      (set (mref-integer pollfd 0) channel)
-+      (set (mref-16-u pollfd 4) 1)
-+      (set (mref-16-u pollfd 6) 0)
-+      (fx> (unix-poll pollfd 1 0) 0))))
-+
-+(define-foreign unix-poll ("poll" (in rep/extend)
-+                                (in rep/integer)
+-(define FIONREAD (make-bytev 4))
+-(set (bref-16-u fionread 0) #x4004)
+-(set (bref-16-u fionread 2) #x667f)
+-
+ ;;; handler-types (Htype): A = asynchronous, E = exception, D = default,
+ ;;; I = ignore
+ ;;; (sig# handler-type handler description)
+diff --git a/sys/vm_port.t b/sys/vm_port.t
+index 16ef390..6ffbc18 100644
+--- a/sys/vm_port.t
++++ b/sys/vm_port.t
+@@ -68,15 +68,20 @@
+              (end-of-file iob)
+              (vm-read-char iob)))))
+ 
+-(define-foreign unix_ioctl ("ioctl" (in rep/integer) (in rep/extend) 
+-				    (in rep/extend))
+-  ignore)
++;;; POLLFD is a struct pollfd: fd, events (POLLIN) and revents. poll
++;;; reports input waiting, or end of file, which read returns at once.
+ 
+-(let ((result (make-bytev 4)))
++(define-foreign unix-poll ("poll" (in rep/extend) (in rep/integer)
 +                                (in rep/integer))
-+                rep/integer)
++  rep/integer)
 +
-+(define (%VM-READ-BUFFER-1 IOB)
-   (let ((length (unix-read (iob-channel iob)
-                            (iob-buffer  iob)
-                            (max-buffer-length iob))))
++(let ((pollfd (make-bytev 8)))
+   (define (VM-MAYBE-READ-CHAR iob)
+     (if (and (fx>= (iob-offset iob) (iob-limit iob))
+-	     (block (unix_ioctl (iob-xeno iob) FIONREAD result)
+-		    (fx= (mref-integer result 0) 0)))
++	     (block (set (mref-integer pollfd 0) (iob-xeno iob))
++		    (set (mref-16-u pollfd 4) 1)
++		    (set (mref-16-u pollfd 6) 0)
++		    (fx= (unix-poll pollfd 1 0) 0)))
+ 	'#f
+ 	(vm-read-char iob))))
+ 

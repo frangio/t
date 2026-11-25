@@ -1,6 +1,5 @@
 /*
- * SunOS 4 <nlist.h>, as the distribution's sparcassist.c uses it; nlist is
- * in unsupported.c.
+ * SunOS 4 <nlist.h>, which the distribution's sparcassist.c includes.
  */
 #ifndef NLIST_H
 #define NLIST_H
@@ -14,7 +13,5 @@ struct nlist {
 };
 
 #define N_TEXT 4
-
-int nlist(const char *file, struct nlist *nl);
 
 #endif

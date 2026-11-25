@@ -10,20 +10,24 @@
       pkgs = nixpkgs.legacyPackages.${system};
       sparc = import ./nix/sparc.nix { inherit pkgs; };
 
-      # From MIT's archive of the T 3.1 distribution, or the Internet
-      # Archive's copy of it: the SPARC binaries and the sources they were
-      # built from.
-      t31 =
-        file: sha256:
-        pkgs.fetchurl {
-          urls = [
-            "https://groups.csail.mit.edu/mac/ftpdir/t3.1/${file}"
-            "https://web.archive.org/web/20210501id_/http://groups.csail.mit.edu/mac/ftpdir/t3.1/${file}"
-          ];
-          inherit sha256;
-        };
-      sparc-tar = t31 "sparc.tar.Z" "beefd3f71a61593bf513939fe30ffb045e778120fde558be7ef3dd9f7b156dba";
-      sources-tar = t31 "risc_sources.tar.Z" "1766834694ca62f78d1ff2dfc6ca3fdad1faabd226734649e0ef8395bb2dc264";
+      # The last T 3.1 distribution, of February 1993, from Kranz's FTP area
+      # at MIT as mirrored on the MIT CSAIL web server, or the Internet
+      # Archive's copy of that: the SPARC binaries (edit 19) and the sources
+      # they were built from (edit 18).
+      t31 = pkgs.fetchurl {
+        urls = [
+          "https://people.csail.mit.edu/riastradh/t3.1-cag.tar"
+          "https://web.archive.org/web/2006id_/http://people.csail.mit.edu:80/riastradh/t3.1-cag.tar"
+        ];
+        sha256 = "bba69ff02481c1cb5f6dd5d9a5129156c41486aba2713c1ce5f02ab82aa9bd23";
+      };
+      t31-file =
+        file:
+        pkgs.runCommand file { } ''
+          tar -xOf ${t31} t3.1/${file} > $out
+        '';
+      sparc-tar = t31-file "sparc.tar.Z";
+      sources-tar = t31-file "risc_sources.tar.Z";
 
       # T compiled from the sources on SunOS in QEMU: the compiled sources,
       # and new.o, the system without the compiler as a T image.
@@ -159,7 +163,7 @@
           ${xterm}/css/xterm.css ${xterm}/lib/xterm.mjs ${xterm-addon-fit}/lib/addon-fit.mjs
         install -m644 ${./emulator/web/index.html} $out/index.html
         install -m644 ${./emulator/web/main.js} $out/main.js
-        install -m644 ${./tsystem/tfix13.t} $out/tfix13.t
+        install -m644 ${./tsystem/tfix19.t} $out/tfix19.t
       '';
 
       # T: t.elf run under QEMU's SPARC user mode emulator, with T's
@@ -171,7 +175,7 @@
     in
     {
       packages.${system} = {
-        inherit t-system t-image t-elf t emulator web-wasm web;
+        inherit t-system t-new t-image t-elf t emulator web-wasm web;
         default = t;
       };
 
@@ -190,6 +194,8 @@
       # The environment t.elf builds in, for `make` and `make check`, with
       # cargo for the emulator and a native C compiler to link it.
       devShells.${system}.default = t-elf.overrideAttrs (old: {
+        # Without the T image, whose build runs SunOS: pass T_IMAGE to make.
+        env = removeAttrs old.env [ "T_IMAGE" ];
         nativeBuildInputs = old.nativeBuildInputs ++ [
           pkgs.qemu-user
           pkgs.cargo

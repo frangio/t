@@ -12,7 +12,7 @@ use wasm_bindgen::prelude::*;
 
 const HOME: &str = "/home/t";
 const BIN_PATH: &str = "/bin/t";
-const TFIX_PATH: &str = "/tsystem/tfix13.t";
+const TFIX_PATH: &str = "/tsystem/tfix19.t";
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
@@ -315,7 +315,7 @@ pub struct Session {
 #[wasm_bindgen]
 impl Session {
     /// Starts the executable image as /bin/t, in an empty home directory,
-    /// with TSYSTEM set to /tsystem and tfix13.t installed there.
+    /// with TSYSTEM set to /tsystem and tfix19.t installed there.
     #[wasm_bindgen(constructor)]
     pub fn new(image: Vec<u8>, tfix: Vec<u8>) -> Result<Session, JsError> {
         let envp: &[&[u8]] = &[b"HOME=/home/t", b"TSYSTEM=/tsystem"];
@@ -370,7 +370,7 @@ impl Session {
     }
 
     /// Creates or replaces a user file, without counting it as a change.
-    /// System startup files (/bin/t and /tsystem/tfix13.t) are protected.
+    /// System startup files (/bin/t and /tsystem/tfix19.t) are protected.
     pub fn add_file(&mut self, path: &str, data: Vec<u8>) {
         if let Ok(resolved) = self.host.resolve(path.as_bytes())
             && !Browser::is_system_path(&resolved)
@@ -488,18 +488,18 @@ mod tests {
         elf[18..20].copy_from_slice(&2u16.to_be_bytes());
         elf[42..44].copy_from_slice(&32u16.to_be_bytes());
 
-        let mut session = Session::new(elf, b"(herald tfix13)".to_vec()).unwrap();
+        let mut session = Session::new(elf, b"(herald tfix19)".to_vec()).unwrap();
         assert_eq!(session.file(BIN_PATH), Some(Vec::new()));
-        assert_eq!(session.file(TFIX_PATH), Some(b"(herald tfix13)".to_vec()));
+        assert_eq!(session.file(TFIX_PATH), Some(b"(herald tfix19)".to_vec()));
 
         session.add_file(BIN_PATH, b"clobbered".to_vec());
         session.add_file(TFIX_PATH, b"clobbered".to_vec());
-        session.add_file("/tsystem/../tsystem/tfix13.t", b"clobbered".to_vec());
+        session.add_file("/tsystem/../tsystem/tfix19.t", b"clobbered".to_vec());
         session.add_file("//bin/t", b"clobbered".to_vec());
         session.add_file("/home/t/user.t", b"(+ 1 2)".to_vec());
 
         assert_eq!(session.file(BIN_PATH), Some(Vec::new()));
-        assert_eq!(session.file(TFIX_PATH), Some(b"(herald tfix13)".to_vec()));
+        assert_eq!(session.file(TFIX_PATH), Some(b"(herald tfix19)".to_vec()));
         assert_eq!(session.file("/home/t/user.t"), Some(b"(+ 1 2)".to_vec()));
     }
 }

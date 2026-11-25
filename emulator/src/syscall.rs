@@ -158,6 +158,7 @@ impl Machine {
             10 => path(a).and_then(|p| host.unlink(&p)).map(|()| 0),
             12 => path(a).and_then(|p| host.chdir(&p)).map(|()| 0),
             17 => Ok(self.mem.set_brk(a)),
+            20 => Ok(1), // getpid: the program is the only process
             38 => path(a)
                 .and_then(|p| host.stat(&p))
                 .and_then(|st| Ok(self.write_stat(b, &st).map(|()| 0)?)),
@@ -167,6 +168,7 @@ impl Machine {
             95 => host.fsync(a).map(|()| 0),
             102 => self.sigaction(a, b, c, self.cpu.get(12)),
             103 => self.sigprocmask(a, b, c, d),
+            117 => self.getrusage(host, b),
             119 => host.getcwd().and_then(|cwd| {
                 if cwd.len() as u32 >= b {
                     return Err(ERANGE);

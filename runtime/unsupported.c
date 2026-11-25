@@ -5,16 +5,29 @@
 #include <errno.h>
 #include <stddef.h>
 
-#include "include/nlist.h"
-
-/* nlist(3) reads a program's symbol table. T uses it to load compiled C
- * code into a running T. */
-int nlist(const char *file, struct nlist *nl)
+/*
+ * The distribution's dynload.c loads compiled C code into a running T
+ * (LOAD-FOREIGN) with SunOS's ld and reads symbol tables with nlist(3).
+ * nlistone finds a function in a symbol table, returning 0 if it is not
+ * there; loadhelp returns 0 on success and more otherwise.
+ */
+unsigned long nlistone(const char *file, const char *function)
 {
 	(void)file;
-	(void)nl;
+	(void)function;
+	return 0;
+}
+
+int loadhelp(const char *obj, const char *reloc, const char *tmp, const char *libs,
+	     const char *other)
+{
+	(void)obj;
+	(void)reloc;
+	(void)tmp;
+	(void)libs;
+	(void)other;
 	errno = ENOSYS;
-	return -1;
+	return 1;
 }
 
 /*

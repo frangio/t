@@ -8,10 +8,10 @@
 # assembly files the distribution links T with.
 
 CFLAGS  = -std=gnu11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections
-# Yale's C, from 1989, as it is; <nlist.h> and <pwd.h> are SunOS's, and
-# sparcassist.c declares errno itself, which newlib's <errno.h> defines as a
-# macro.
-YALE_CFLAGS = -std=gnu89 -O2 -w -Iruntime/include -include errno.h
+# Yale's C, as it is; <nlist.h> and <pwd.h> are SunOS's, sparcassist.c
+# declares errno itself, which newlib's <errno.h> defines as a macro, and
+# double.h says how T aligns doubles.
+YALE_CFLAGS = -std=gnu89 -O2 -w -Iruntime/include -include errno.h -include double.h
 # The stack stays executable, as it was on SunOS.
 LDFLAGS = -T runtime/t.ld -z max-page-size=0x1000 -z execstack \
           --gc-sections --no-warn-rwx-segments
@@ -34,11 +34,11 @@ build/image.o: build/image.S build/image.bin
 	$(CC) -c -o $@ $<
 
 build/%.c: $(SPARC_TAR) | build
-	gzip -dc $< | tar -xOf - sparc/$*.c > $@
+	gzip -dc $< | tar -xOf - $*.c > $@
 
 # For ELF: no leading _ on C names, and .text for SunOS's .seg "text".
 build/sparc_start_t.s: $(SPARC_TAR) | build
-	gzip -dc $< | tar -xOf - sparc/sparc_start_t.s | \
+	gzip -dc $< | tar -xOf - sparc_start_t.s | \
 	  sed 's/\.seg "text"/.text/; s/_start_t/start_t/' > $@
 
 build/sparcassist.o build/expand.o build/float.o: build/%.o: build/%.c runtime/include/*.h

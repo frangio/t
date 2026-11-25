@@ -1,6 +1,6 @@
-# T compiled from its sources by Yale's SPARC binary (xt) on SunOS 4.1.4 in
+# T compiled from its sources by Yale's SPARC binary (st) on SunOS 4.1.4 in
 # qemu-system-sparc: the compiled sources and new.o, the T system without
-# its compiler as a T image. SunOS, its PROM and xt are used only to build;
+# its compiler as a T image. SunOS, its PROM and st are used only to build;
 # nothing from them is in the output, which is what T's compiler and linker
 # write.
 { pkgs, sparc-tar, sources-tar }:
@@ -51,12 +51,15 @@ in
 vm "t-system-3.1" ''
   qemu-img create -q -f qcow2 -b ${disk}/disk.qcow2 -F qcow2 vm/disk.qcow2
 
-  mkdir in
-  gzip -dc ${sources-tar} | tar -xf - -C in
+  mkdir -p in/sources
+  gzip -dc ${sources-tar} | tar -xf - -C in/sources
   chmod -R u+w in
+  # Only the sources: the distribution also has them compiled.
+  find in/sources -type f ! -name '*.t' -delete
   patch -d in/sources -p1 < ${../patches/sources.patch}
   mkdir in/tsystem
-  gzip -dc ${sparc-tar} | tar -xf - -C in/tsystem --strip-components=1 sparc/xt
+  gzip -dc ${sparc-tar} | tar -xOf - st > in/tsystem/xt
+  chmod +x in/tsystem/xt
   cp ${../sunos/build.sh} in/build.sh
   tar --format=v7 -cf in.tar -C in sources tsystem build.sh
   python3 -I ${../sunos/xfer.py} write vm/xfer.img in.tar

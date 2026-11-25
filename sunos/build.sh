@@ -1,11 +1,12 @@
 #!/bin/sh
-# Compile T from its sources on SunOS with Yale's xt, as steps 1 to 5 of
+# Compile T from its sources on SunOS with Yale's binary, as steps 1 to 5 of
 # sources/comp/build/sparcbuild.t describe: the compiler's support files,
 # then the system and Orbit, then link the system without the compiler
 # into tsystem/new.o, a T image. The rest of sparcbuild.t, which runs that
 # image to load Orbit and suspend itself, happens on Linux (flake.nix).
 #
-# Runs in a directory with sources/ and tsystem/xt.
+# Runs in a directory with sources/ and tsystem/xt, the distribution's
+# sparc/st.
 set -e
 RISC=sources OSYS=sources/sys LINK=sources/link TSCHEME=sources/scheme
 FRONT_END=sources/comp/front_end ORBIT_TOP=sources/comp/top TOP=sources/comp/top
