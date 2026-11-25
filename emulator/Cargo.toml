@@ -4,6 +4,11 @@ version = "0.1.0"
 edition = "2024"
 description = "A SPARC v8 Linux user-mode emulator that runs T"
 
+[dependencies]
+# IEEE 754 arithmetic in every rounding direction, with exception flags and
+# tininess detected before rounding. Pinned: it is not on crates.io.
+softfloat_pure = { git = "https://github.com/HarryR/softfloat-pure", rev = "f655f4c3119f6e8b05cf4790df705c6e54520611" }
+
 # For the native program's terminal input and Ctrl-C.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

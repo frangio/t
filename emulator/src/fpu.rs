@@ -1,14 +1,15 @@
 //! The floating-point unit: C.7 complete_fp_execution and the FPop
 //! instructions of C.10, with the NaN, underflow and integer overflow rules
-//! of Appendix N. Single and double operations compute in f64, which rounds
-//! single results correctly since 53 >= 2 * 24 + 2. Directed rounding and
-//! the inexact exception come from the sign of each operation's exact error.
-//! Quad precision is not implemented, as on most SPARC v8 hardware.
+//! of Appendix N. Arithmetic and conversions between formats use SoftFloat,
+//! which rounds in every direction of FSR.RD and detects tininess before
+//! rounding, as N.5 requires; NaN operands follow N.4 here. Quad precision
+//! is not implemented, as on most SPARC v8 hardware.
 
-use std::cmp::Ordering;
-use std::cmp::Ordering::{Equal, Greater, Less};
+use softfloat_pure::softfloat::{self as sf, float32_t, float64_t};
 
 use crate::cpu::{Cpu, Trap};
+
+const TININESS: u8 = sf::softfloat_tininess_beforeRounding;
 
 // Exceptions, as in FSR.cexc.
 const NV: u32 = 0x10;
@@ -53,6 +54,14 @@ impl F {
             D => 1 << 51,
         };
         self.is_nan() && self.bits & quiet == 0
+    }
+
+    fn is_subnormal(self) -> bool {
+        let (exponent, fraction) = match self.fmt {
+            S => (0x7f80_0000, 0x7f_ffff),
+            D => (0x7ff0_0000_0000_0000, 0xf_ffff_ffff_ffff),
+        };
+        self.bits & exponent == 0 && self.bits & fraction != 0
     }
 
     fn sign(self) -> bool {
@@ -109,74 +118,32 @@ fn propagate_nan(rs1: F, rs2: F, fmt: Fmt) -> Option<(F, u32)> {
     Some((nan.nan_to(fmt), texc))
 }
 
-/// Steps x by one unit in the last place towards the exact value, which
-/// lies in direction err from it, if rounding direction rd (FSR.RD) calls
-/// for it. Returns the new value and its error.
-macro_rules! direct {
-    ($x:expr, $err:expr, $rd:expr) => {{
-        let (x, err) = ($x, $err);
-        let step = match $rd {
-            1 => (x > 0.0 && err == Less) || (x < 0.0 && err == Greater), // toward 0
-            2 => err == Greater,                                          // toward +inf
-            3 => err == Less,                                             // toward -inf
-            _ => false,                                                   // nearest
-        };
-        match (step, err) {
-            (true, Greater) => (x.next_up(), Less),
-            (true, _) => (x.next_down(), Greater),
-            (false, _) => (x, err),
-        }
-    }};
+/// The exceptions in SoftFloat's flags.
+fn texc(flags: u8) -> u32 {
+    [
+        (sf::softfloat_flag_invalid, NV),
+        (sf::softfloat_flag_overflow, OF),
+        (sf::softfloat_flag_underflow, UF),
+        (sf::softfloat_flag_infinite, DZ),
+        (sf::softfloat_flag_inexact, NX),
+    ]
+    .into_iter()
+    .filter(|&(flag, _)| flags & flag != 0)
+    .fold(0, |texc, (_, exc)| texc | exc)
 }
 
-/// Rounds r to fmt in rounding direction rd, where r is an f64 rounded to
-/// nearest and err is the direction of the exact result from it. Adds the
-/// overflow, underflow and inexact exceptions; ufm is FSR.UFM.
-fn round(fmt: Fmt, r: f64, err: Ordering, rd: u32, ufm: bool) -> (F, u32) {
-    let min_normal = match fmt {
-        S => f32::MIN_POSITIVE as f64,
-        D => f64::MIN_POSITIVE,
-    };
-    // N.5, N.6: tininess is detected before rounding.
-    let toward_zero = (r > 0.0 && err == Less) || (r < 0.0 && err == Greater);
-    let tiny = (r != 0.0 || err != Equal)
-        && (r.abs() < min_normal || (r.abs() == min_normal && toward_zero));
-    let (r, err) = direct!(r, err, rd);
-    let (result, err, overflow) = match fmt {
-        D => (
-            F {
-                fmt,
-                bits: r.to_bits(),
-            },
-            err,
-            r.is_infinite() && err != Equal,
-        ),
-        S => {
-            let s = r as f32;
-            let err = if s as f64 == r {
-                err
-            } else {
-                r.partial_cmp(&(s as f64)).unwrap()
-            };
-            let overflow = s.is_infinite() && err != Equal;
-            let (s, err) = direct!(s, err, rd);
-            (
-                F {
-                    fmt,
-                    bits: s.to_bits() as u64,
-                },
-                err,
-                overflow,
-            )
-        }
-    };
-    let inexact = err != Equal;
-    let mut texc = if inexact { NX } else { 0 };
-    if overflow {
-        texc |= OF;
-    }
-    if tiny && (inexact || ufm) {
+/// The result and exceptions of an operation without NaN operands, from
+/// SoftFloat's result and flags; ufm is FSR.UFM.
+fn finish(result: F, flags: u8, ufm: bool) -> (F, u32) {
+    let mut texc = texc(flags);
+    // N.5: with UFM set, a tiny result signals underflow even when exact,
+    // which SoftFloat does not. An exact tiny result is subnormal.
+    if ufm && result.is_subnormal() {
         texc |= UF;
+    }
+    // N.4: an invalid operation gives SPARC's default NaN.
+    if result.is_nan() {
+        return (default_nan(result.fmt), texc);
     }
     (result, texc)
 }
@@ -191,48 +158,40 @@ enum Op {
 }
 
 /// C.10 Floating-Point Add and Subtract, Multiply and Divide, and Square
-/// Root Instructions; square root passes its operand as both rs1 and rs2.
-fn arith(op: Op, rs1: F, rs2: F, fmt: Fmt, rd: u32, ufm: bool) -> (F, u32) {
+/// Root Instructions, rounding in SoftFloat's rounding mode rm; square root
+/// passes its operand as both rs1 and rs2.
+fn arith(op: Op, rs1: F, rs2: F, fmt: Fmt, rm: u8, ufm: bool) -> (F, u32) {
     if let Some(nan) = propagate_nan(rs1, rs2, fmt) {
         return nan;
     }
-    let (a, b) = (rs1.value(), rs2.value());
-    let r = match op {
-        Op::Add => a + b,
-        Op::Sub => a - b,
-        Op::Mul => a * b,
-        Op::Div => a / b,
-        Op::Sqrt => b.sqrt(),
+    let (bits, flags) = match fmt {
+        S => {
+            let (a, b) = (
+                float32_t { v: rs1.bits as u32 },
+                float32_t { v: rs2.bits as u32 },
+            );
+            let (r, flags) = match op {
+                Op::Add => sf::f32_add(a, b, rm, TININESS),
+                Op::Sub => sf::f32_sub(a, b, rm, TININESS),
+                Op::Mul => sf::f32_mul(a, b, rm, TININESS),
+                Op::Div => sf::f32_div(a, b, rm, TININESS),
+                Op::Sqrt => sf::f32_sqrt(b, rm, TININESS),
+            };
+            (r.v as u64, flags)
+        }
+        D => {
+            let (a, b) = (float64_t { v: rs1.bits }, float64_t { v: rs2.bits });
+            let (r, flags) = match op {
+                Op::Add => sf::f64_add(a, b, rm, TININESS),
+                Op::Sub => sf::f64_sub(a, b, rm, TININESS),
+                Op::Mul => sf::f64_mul(a, b, rm, TININESS),
+                Op::Div => sf::f64_div(a, b, rm, TININESS),
+                Op::Sqrt => sf::f64_sqrt(b, rm, TININESS),
+            };
+            (r.v, flags)
+        }
     };
-    if r.is_nan() {
-        return (default_nan(fmt), NV);
-    }
-    if let Op::Div = op
-        && b == 0.0
-        && a.is_finite()
-    {
-        return (round(fmt, r, Equal, rd, ufm).0, DZ);
-    }
-    let err = if !(a.is_finite() && b.is_finite()) {
-        Equal
-    } else if r.is_infinite() {
-        // Overflow: the exact result is finite.
-        if r > 0.0 { Less } else { Greater }
-    } else {
-        // The exact error, or a value with its sign.
-        let e = match op {
-            Op::Add | Op::Sub => {
-                let b = if let Op::Sub = op { -b } else { b };
-                let bb = r - a;
-                (a - (r - bb)) + (b - bb)
-            }
-            Op::Mul => a.mul_add(b, -r),
-            Op::Div => (-r).mul_add(b, a) * b.signum(),
-            Op::Sqrt => (-r).mul_add(r, b),
-        };
-        e.partial_cmp(&0.0).unwrap()
-    };
-    round(fmt, r, err, rd, ufm)
+    finish(F { fmt, bits }, flags, ufm)
 }
 
 /// C.10 Floating-Point Compare Instructions: fcc, as in Table 4-5. FCMPE
@@ -274,11 +233,21 @@ fn to_int(rs2: F) -> (F, u32) {
 }
 
 /// C.10 Convert Between Floating-Point Formats Instructions.
-fn convert(rs2: F, fmt: Fmt, rd: u32, ufm: bool) -> (F, u32) {
-    match propagate_nan(rs2, rs2, fmt) {
-        Some(nan) => nan,
-        None => round(fmt, rs2.value(), Equal, rd, ufm),
+fn convert(rs2: F, fmt: Fmt, rm: u8, ufm: bool) -> (F, u32) {
+    if let Some(nan) = propagate_nan(rs2, rs2, fmt) {
+        return nan;
     }
+    let (bits, flags) = match fmt {
+        D => {
+            let (r, flags) = sf::f32_to_f64(float32_t { v: rs2.bits as u32 });
+            (r.v, flags)
+        }
+        S => {
+            let (r, flags) = sf::f64_to_f32(float64_t { v: rs2.bits }, rm, TININESS);
+            (r.v as u64, flags)
+        }
+    };
+    finish(F { fmt, bits }, flags, ufm)
 }
 
 enum Out {
@@ -291,7 +260,14 @@ enum Out {
 fn operate(cpu: &Cpu, insn: u32) -> Result<(Out, u32), u32> {
     let (rs1, rs2) = (insn >> 14 & 31, insn & 31);
     let opf = insn >> 5 & 0x1ff;
-    let rd = cpu.fsr >> 30;
+    // SoftFloat's rounding mode for FSR.RD, which orders the directions
+    // toward +inf and toward -inf the other way.
+    let rm = [
+        sf::softfloat_round_near_even,
+        sf::softfloat_round_minMag,
+        sf::softfloat_round_max,
+        sf::softfloat_round_min,
+    ][(cpu.fsr >> 30) as usize];
     let ufm = cpu.fsr & 1 << 25 != 0;
     let reg = |fmt, r: u32| {
         let r = r as usize;
@@ -329,23 +305,50 @@ fn operate(cpu: &Cpu, insn: u32) -> Result<(Out, u32), u32> {
         // C.10 Floating-Point Square Root Instructions
         (0x34, 0x29 | 0x2a) => {
             let f = reg(fmt, rs2)?;
-            arith(Op::Sqrt, f, f, fmt, rd, ufm)
+            arith(Op::Sqrt, f, f, fmt, rm, ufm)
         }
         // C.10 Floating-Point Add and Subtract, Multiply and Divide
         // Instructions
         (0x34, 0x41 | 0x42 | 0x45 | 0x46 | 0x49 | 0x4a | 0x4d | 0x4e) => {
             let op = [Op::Add, Op::Sub, Op::Mul, Op::Div][(opf >> 2 & 3) as usize];
-            arith(op, reg(fmt, rs1)?, reg(fmt, rs2)?, fmt, rd, ufm)
+            arith(op, reg(fmt, rs1)?, reg(fmt, rs2)?, fmt, rm, ufm)
         }
-        (0x34, 0x69) => arith(Op::Mul, reg(S, rs1)?, reg(S, rs2)?, D, rd, ufm), // FsMULd
+        // FsMULd: the operands widen exactly, so only the product rounds.
+        (0x34, 0x69) => {
+            let (a, b) = (reg(S, rs1)?, reg(S, rs2)?);
+            match propagate_nan(a, b, D) {
+                Some(nan) => nan,
+                None => arith(
+                    Op::Mul,
+                    convert(a, D, rm, ufm).0,
+                    convert(b, D, rm, ufm).0,
+                    D,
+                    rm,
+                    ufm,
+                ),
+            }
+        }
         // C.10 Convert Integer to Floating-Point Instructions
-        (0x34, 0xc4) => round(S, cpu.f[rs2 as usize] as i32 as f64, Equal, rd, ufm),
-        (0x34, 0xc8) => round(D, cpu.f[rs2 as usize] as i32 as f64, Equal, rd, ufm),
+        (0x34, 0xc4) => {
+            let (r, flags) = sf::i32_to_f32(cpu.f[rs2 as usize] as i32, rm, TININESS);
+            finish(
+                F {
+                    fmt: S,
+                    bits: r.v as u64,
+                },
+                flags,
+                ufm,
+            )
+        }
+        (0x34, 0xc8) => {
+            let r = sf::i32_to_f64(cpu.f[rs2 as usize] as i32);
+            (F { fmt: D, bits: r.v }, 0)
+        }
         // C.10 Convert Floating-Point to Integer Instructions
         (0x34, 0xd1 | 0xd2) => to_int(reg(if opf == 0xd1 { S } else { D }, rs2)?),
         // C.10 Convert Between Floating-Point Formats Instructions
-        (0x34, 0xc9) => convert(reg(S, rs2)?, D, rd, ufm),
-        (0x34, 0xc6) => convert(reg(D, rs2)?, S, rd, ufm),
+        (0x34, 0xc9) => convert(reg(S, rs2)?, D, rm, ufm),
+        (0x34, 0xc6) => convert(reg(D, rs2)?, S, rm, ufm),
         // C.10 Floating-Point Compare Instructions
         (0x35, 0x51 | 0x52 | 0x55 | 0x56) => {
             let (fcc, texc) = compare(reg(fmt, rs1)?, reg(fmt, rs2)?, opf & 4 != 0);
@@ -407,6 +410,8 @@ mod tests {
     use super::*;
 
     const FADDD: u32 = 0x42;
+    const FSUBD: u32 = 0x46;
+    const FMULD: u32 = 0x4a;
     const FDIVD: u32 = 0x4e;
     const FDTOI: u32 = 0xd2;
     const FDTOS: u32 = 0xc6;
@@ -448,6 +453,15 @@ mod tests {
         assert_eq!(d(&run(FADDD, -1.0, -tiny, rd(1)).1), -1.0);
         assert_eq!(d(&run(FADDD, -1.0, -tiny, rd(3)).1), -(1.0f64.next_up()));
         assert_eq!(cexc(&run(FADDD, 1.0, 2.0, rd(2)).1), 0);
+        // Overflow toward zero gives the largest finite number, and signals.
+        let (_, cpu) = run(FMULD, 1e300, 1e300, rd(1));
+        assert_eq!((d(&cpu), cexc(&cpu)), (f64::MAX, OF | NX));
+        // A quotient of subnormals is inexact and rounds in direction.
+        let (_, cpu) = run(FDIVD, 5e-324, 1.5e-323, rd(2));
+        assert_eq!((d(&cpu), cexc(&cpu)), ((1.0f64 / 3.0).next_up(), NX));
+        // An exact difference of zero is -0 toward -inf.
+        let (_, cpu) = run(FSUBD, 1.0, 1.0, rd(3));
+        assert_eq!((d(&cpu).to_bits(), cexc(&cpu)), ((-0.0f64).to_bits(), 0));
     }
 
     #[test]
@@ -503,6 +517,11 @@ mod tests {
             (f32::from_bits(cpu.f[4]), cexc(&cpu)),
             (f32::INFINITY, OF | NX)
         );
+        // N.5: an exact tiny result underflows only with UFM set, and traps.
+        let (_, cpu) = run(FDTOS, 0.0, 2f64.powi(-140), 0);
+        assert_eq!(cexc(&cpu), 0);
+        let (result, cpu) = run(FDTOS, 0.0, 2f64.powi(-140), UF << 23);
+        assert_eq!((result, cexc(&cpu)), (Err(Trap::FpException), UF));
     }
 
     #[test]

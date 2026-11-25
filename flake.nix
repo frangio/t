@@ -47,7 +47,11 @@
         pname = "emulator";
         version = "0.1.0";
         src = ./emulator;
-        cargoLock.lockFile = ./emulator/Cargo.lock;
+        # Fetches git dependencies at the revisions in Cargo.lock.
+        cargoLock = {
+          lockFile = ./emulator/Cargo.lock;
+          allowBuiltinFetchGit = true;
+        };
       };
 
       # The terminal widget for the web page.
@@ -67,7 +71,10 @@
         version = "3.1";
         src = ./emulator;
         cargoRoot = "web";
-        cargoDeps = pkgs.rustPlatform.importCargoLock { lockFile = ./emulator/web/Cargo.lock; };
+        cargoDeps = pkgs.rustPlatform.importCargoLock {
+          lockFile = ./emulator/web/Cargo.lock;
+          allowBuiltinFetchGit = true;
+        };
         nativeBuildInputs = [
           pkgs.rustPlatform.cargoSetupHook
           pkgs.cargo
