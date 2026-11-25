@@ -25,6 +25,7 @@ void sunos_sigtramp(int sig);
 struct linux_sigaction {
 	void (*sa_handler)(int);
 	unsigned long sa_flags;
+	unsigned long sa_restorer;
 	unsigned long sa_mask[2];
 };
 
