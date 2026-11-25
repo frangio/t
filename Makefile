@@ -18,8 +18,10 @@ SRCS = crt0.S start.c link.c \
        unsupported.c users.c linux.c
 OBJS = $(addprefix build/,$(addsuffix .o,$(basename $(SRCS)))) build/xt.o
 
-build/t.elf: $(OBJS) runtime/t.ld
+# Fail unless t.elf is free of the Sun code that aout.py removes from xt.
+build/t.elf: $(OBJS) runtime/t.ld build/xt tools/no-sun.py
 	$(LD) $(LDFLAGS) -o $@ $(OBJS) $(LIBS)
+	python3 -B tools/no-sun.py build/xt $@ $$($(CC) -print-file-name=libm.a)
 
 build/xt: $(SPARC_TAR) | build
 	gzip -dc $< | tar -xOf - sparc/xt > $@
@@ -46,3 +48,4 @@ clean:
 	rm -rf build
 
 .PHONY: check clean
+.DELETE_ON_ERROR:
