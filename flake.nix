@@ -64,12 +64,21 @@
         hash = "sha256-W7UvELD7qWafLVdLSCK8/ijEgf8eltSqIf4u2ze8fhM=";
       };
 
-      # T in a web page: the emulator compiled to WebAssembly, and t.elf, as
-      # a directory to serve.
-      web = pkgs.stdenv.mkDerivation {
-        pname = "t-web";
-        version = "3.1";
-        src = ./emulator;
+      # The emulator compiled to WebAssembly, with its wasm-bindgen JS glue.
+      # Its source is only the two crates, so edits to the page don't rebuild it.
+      web-wasm = pkgs.stdenv.mkDerivation {
+        pname = "t-web-wasm";
+        version = "0.1.0";
+        src = pkgs.lib.fileset.toSource {
+          root = ./emulator;
+          fileset = pkgs.lib.fileset.unions [
+            ./emulator/Cargo.toml
+            ./emulator/src
+            ./emulator/web/Cargo.toml
+            ./emulator/web/Cargo.lock
+            ./emulator/web/src
+          ];
+        };
         cargoRoot = "web";
         cargoDeps = pkgs.rustPlatform.importCargoLock {
           lockFile = ./emulator/web/Cargo.lock;
@@ -94,12 +103,20 @@
           runHook preInstall
           wasm-bindgen --target web --no-typescript --out-dir $out \
             target/wasm32-unknown-unknown/release/t_web.wasm
-          install -m644 -t $out index.html main.js ${t-elf}/t.elf \
-            ${xterm}/css/xterm.css ${xterm}/lib/xterm.mjs ${xterm-addon-fit}/lib/addon-fit.mjs
-          install -m644 ${./tsystem/tfix13.t} $out/tfix13.t
           runHook postInstall
         '';
       };
+
+      # T in a web page: the Wasm emulator, the page, and t.elf, as a
+      # directory to serve.
+      web = pkgs.runCommand "t-web-3.1" { } ''
+        mkdir $out
+        install -m644 -t $out ${web-wasm}/* ${t-elf}/t.elf \
+          ${xterm}/css/xterm.css ${xterm}/lib/xterm.mjs ${xterm-addon-fit}/lib/addon-fit.mjs
+        install -m644 ${./emulator/web/index.html} $out/index.html
+        install -m644 ${./emulator/web/main.js} $out/main.js
+        install -m644 ${./tsystem/tfix13.t} $out/tfix13.t
+      '';
 
       # T: t.elf run under QEMU's SPARC user mode emulator, with T's
       # startup fixes in TSYSTEM.
@@ -110,7 +127,7 @@
     in
     {
       packages.${system} = {
-        inherit t-elf t emulator web;
+        inherit t-elf t emulator web-wasm web;
         default = t;
       };
 
