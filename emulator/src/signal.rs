@@ -68,10 +68,34 @@ pub(crate) struct Signals {
     pub waiting: bool,
     /// ITIMER_REAL, ITIMER_VIRTUAL and ITIMER_PROF.
     timers: [Timer; 3],
-    /// The microseconds the program has run, which the virtual and profiling
-    /// timers count, and the host clock when last added to.
-    run_time: u64,
-    pub clock_mark: u64,
+    /// The time the virtual and profiling timers count.
+    pub run_clock: RunClock,
+}
+
+/// The microseconds of host clock the program has run: while the machine
+/// runs, but not between runs or while a system call waits.
+#[derive(Default)]
+pub(crate) struct RunClock {
+    /// The time run up to the last pause.
+    paused: u64,
+    /// The host clock at the last resume, while running.
+    resumed: Option<u64>,
+}
+
+impl RunClock {
+    pub fn resume(&mut self, now: u64) {
+        self.resumed = Some(now);
+    }
+
+    pub fn pause(&mut self, now: u64) {
+        self.paused = self.time(now);
+        self.resumed = None;
+    }
+
+    /// The time run when the host clock reads now.
+    pub fn time(&self, now: u64) -> u64 {
+        self.paused + self.resumed.map_or(0, |t| now.saturating_sub(t))
+    }
 }
 
 // Offsets in struct signal_frame: a stack frame, struct pt_regs { psr, pc,
@@ -110,7 +134,8 @@ impl Machine {
             self.raise(from_host.trailing_zeros() + 1);
             from_host &= from_host - 1;
         }
-        let now = [host.clock(), self.run_time(host)];
+        let now = host.clock();
+        let now = [now, self.signals.run_clock.time(now)];
         for (which, sig) in [(0, 14), (1, 26), (2, 27)] {
             let timer = &mut self.signals.timers[which];
             let now = now[which.min(1)];
@@ -119,15 +144,6 @@ impl Machine {
                 self.raise(sig);
             }
         }
-    }
-
-    /// Adds the time since the last call to the program's run time, and
-    /// returns that.
-    pub(crate) fn run_time(&mut self, host: &mut dyn Host) -> u64 {
-        let now = host.clock();
-        self.signals.run_time += now.saturating_sub(self.signals.clock_mark);
-        self.signals.clock_mark = now;
-        self.signals.run_time
     }
 
     /// Delivers the lowest pending signal that is not blocked.
@@ -308,9 +324,10 @@ impl Machine {
 
     /// The current time of timer which, and the timer.
     fn timer(&mut self, host: &mut dyn Host, which: u32) -> Result<(u64, &mut Timer), Errno> {
+        let now = host.clock();
         let now = match which {
-            0 => host.clock(),
-            1 | 2 => self.run_time(host),
+            0 => now,
+            1 | 2 => self.signals.run_clock.time(now),
             _ => return Err(EINVAL),
         };
         Ok((now, &mut self.signals.timers[which as usize]))
@@ -451,6 +468,102 @@ mod tests {
         // A frame whose saved pc is at 0x18ffe.
         m.cpu.set(14, 0x1_8ffe - 100);
         assert_eq!(m.sigreturn(), Err(Trap::DataAccessException));
+    }
+
+    /// A host whose clock moves only when told: a microsecond for each
+    /// write, while the program runs, and a millisecond for each read, which
+    /// waits for input.
+    struct ScriptedClock(u64);
+
+    impl Host for ScriptedClock {
+        fn read(&mut self, _: u32, _: &mut [u8]) -> Result<usize, Errno> {
+            self.0 += 1000;
+            Ok(0)
+        }
+        fn write(&mut self, _: u32, _: &[u8]) -> Result<usize, Errno> {
+            self.0 += 1;
+            Ok(0)
+        }
+        fn clock(&mut self) -> u64 {
+            self.0
+        }
+        fn signals(&mut self) -> u32 {
+            0
+        }
+        fn open(&mut self, _: &[u8], _: u32, _: u32) -> Result<u32, Errno> {
+            unimplemented!()
+        }
+        fn close(&mut self, _: u32) -> Result<(), Errno> {
+            unimplemented!()
+        }
+        fn link(&mut self, _: &[u8], _: &[u8]) -> Result<(), Errno> {
+            unimplemented!()
+        }
+        fn unlink(&mut self, _: &[u8]) -> Result<(), Errno> {
+            unimplemented!()
+        }
+        fn chdir(&mut self, _: &[u8]) -> Result<(), Errno> {
+            unimplemented!()
+        }
+        fn getcwd(&mut self) -> Result<Vec<u8>, Errno> {
+            unimplemented!()
+        }
+        fn stat(&mut self, _: &[u8]) -> Result<crate::Stat, Errno> {
+            unimplemented!()
+        }
+        fn fsync(&mut self, _: u32) -> Result<(), Errno> {
+            unimplemented!()
+        }
+        fn readable(&mut self, _: u32) -> Result<u32, Errno> {
+            unimplemented!()
+        }
+    }
+
+    /// Runs 100 iterations of a loop that writes and then reads, in slices
+    /// of the given budgets with 10 ms between them, and gives the time
+    /// ITIMER_REAL and ITIMER_VIRTUAL have counted.
+    fn timed_loop(slices: &[u64]) -> [u64; 2] {
+        let mut m = Machine::new_for_test();
+        m.mem.map(0x1000, 0x2000);
+        // 0x1000: mov 4, %g1; ta 0x10; mov 3, %g1; ta 0x10; ba 0x1000; nop
+        let program = [
+            0x8210_2004,
+            0x91d0_2010,
+            0x8210_2003,
+            0x91d0_2010,
+            0x10bf_fffc,
+            0x0100_0000,
+        ];
+        m.mem.write_words(0x1000, &program).unwrap();
+        (m.cpu.pc, m.cpu.npc) = (0x1000, 0x1004);
+        let mut host = ScriptedClock(5);
+        let itimerval = 0x1800;
+        m.mem.write_words(itimerval, &[0, 0, 1000, 0]).unwrap();
+        for which in [0, 1] {
+            assert_eq!(m.setitimer(&mut host, which, itimerval, 0), Ok(0));
+        }
+        assert_eq!(slices.iter().sum::<u64>(), 600);
+        for &budget in slices {
+            host.0 += 10_000;
+            assert_eq!(m.run(&mut host, budget, None), Stop::BudgetUsed);
+        }
+        host.0 += 10_000;
+        [0, 1].map(|which| {
+            assert_eq!(m.getitimer(&mut host, which, itimerval), Ok(0));
+            let [_, _, s, us] = m.mem.read_words(itimerval).unwrap();
+            1_000_000_000 - (s as u64 * 1_000_000 + us as u64)
+        })
+    }
+
+    /// Virtual time counts the writes however the run is sliced, and not the
+    /// reads' waiting or the time between slices; real time counts it all.
+    #[test]
+    fn virtual_time_is_independent_of_slices() {
+        let real = |slices: u64| 100 + 100 * 1000 + (slices + 1) * 10_000;
+        assert_eq!(timed_loop(&[600]), [real(1), 100]);
+        // Slices that end after a write and before its read, and mid-loop.
+        assert_eq!(timed_loop(&[2, 7, 53, 1, 200, 337]), [real(6), 100]);
+        assert_eq!(timed_loop(&[60; 10]), [real(10), 100]);
     }
 
     #[test]

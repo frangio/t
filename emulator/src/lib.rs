@@ -62,10 +62,21 @@ impl Machine {
         &mut self,
         host: &mut dyn Host,
         budget: u64,
-        mut trace: Option<&mut dyn std::io::Write>,
+        trace: Option<&mut dyn std::io::Write>,
     ) -> Stop {
         // The time between runs is not run time.
-        self.signals.clock_mark = host.clock();
+        self.signals.run_clock.resume(host.clock());
+        let stop = self.run_slice(host, budget, trace);
+        self.signals.run_clock.pause(host.clock());
+        stop
+    }
+
+    fn run_slice(
+        &mut self,
+        host: &mut dyn Host,
+        budget: u64,
+        mut trace: Option<&mut dyn std::io::Write>,
+    ) -> Stop {
         for i in 0..budget {
             if i % 0x10000 == 0 {
                 self.poll_signals(host);

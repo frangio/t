@@ -88,10 +88,10 @@ impl Machine {
             1 | 188 => return Some(Stop::Exited(a as u8)), // exit, exit_group
             3 => {
                 let mut buf = vec![0; c.min(1 << 16) as usize];
-                self.run_time(host);
-                let result = host.read(a, &mut buf);
                 // Time spent waiting is not run time.
-                self.signals.clock_mark = host.clock();
+                self.signals.run_clock.pause(host.clock());
+                let result = host.read(a, &mut buf);
+                self.signals.run_clock.resume(host.clock());
                 match result {
                     // Make the call again when there is input, or after a
                     // signal's handler if it has SA_RESTART.
