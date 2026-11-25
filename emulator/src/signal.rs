@@ -144,13 +144,14 @@ impl Machine {
 
     /// Sends the signal for a trap, which only a handler can survive.
     pub(crate) fn fault(&mut self, trap: Trap) -> Option<Stop> {
+        let pc = self.cpu.pc;
         let sig = signal_for(trap);
         let handler = self.signals.actions[sig as usize - 1].handler;
         if handler <= SIG_IGN
             || self.signals.blocked & bit(sig) != 0
             || self.enter_handler(sig).is_err()
         {
-            return Some(Stop::Fault(trap));
+            return Some(Stop::Fault { trap, pc });
         }
         None
     }
@@ -455,9 +456,13 @@ mod tests {
     #[test]
     fn fault_without_handler_stops() {
         let mut m = machine();
+        (m.cpu.pc, m.cpu.npc) = (0x2468, 0x246c);
         assert_eq!(
             m.fault(Trap::DivisionByZero),
-            Some(Stop::Fault(Trap::DivisionByZero))
+            Some(Stop::Fault {
+                trap: Trap::DivisionByZero,
+                pc: 0x2468
+            })
         );
     }
 }

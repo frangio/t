@@ -11,15 +11,14 @@ mod memory;
 mod signal;
 mod syscall;
 
-pub use cpu::{Cpu, Trap};
-pub use memory::Memory;
+pub use cpu::Trap;
 pub use syscall::{Errno, Host, Stat, errno};
 
 pub use signal::SIGINT;
 
 pub struct Machine {
-    pub cpu: Cpu,
-    pub mem: Memory,
+    cpu: cpu::Cpu,
+    mem: memory::Memory,
     signals: signal::Signals,
 }
 
@@ -31,8 +30,12 @@ pub enum Stop {
     /// retries the read.
     NeedInput,
     BudgetUsed,
-    /// A trap whose signal has no handler, which ends the program.
-    Fault(Trap),
+    /// A trap whose signal has no handler, which ends the program, and the
+    /// address of the instruction that trapped.
+    Fault {
+        trap: Trap,
+        pc: u32,
+    },
     /// A signal whose default action is to end the program.
     Killed(u32),
 }
@@ -40,9 +43,9 @@ pub enum Stop {
 impl Machine {
     /// Loads a static ELF executable and sets up its stack as Linux does.
     pub fn new(image: &[u8], argv: &[&[u8]], envp: &[&[u8]]) -> Result<Machine, String> {
-        let mut mem = Memory::default();
+        let mut mem = memory::Memory::default();
         let elf::Loaded { entry, sp } = elf::load(&mut mem, image, argv, envp)?;
-        let mut cpu = Cpu::default();
+        let mut cpu = cpu::Cpu::default();
         cpu.pc = entry;
         cpu.npc = entry + 4;
         cpu.set(14, sp);
@@ -97,11 +100,17 @@ impl Machine {
         Stop::BudgetUsed
     }
 
+    /// The processor state, in the format of qemu's `-d cpu` log, for
+    /// reporting a [`Stop::Fault`].
+    pub fn registers(&self) -> impl std::fmt::Display + '_ {
+        &self.cpu
+    }
+
     #[cfg(test)]
     fn new_for_test() -> Machine {
         Machine {
-            cpu: Cpu::default(),
-            mem: Memory::default(),
+            cpu: cpu::Cpu::default(),
+            mem: memory::Memory::default(),
             signals: Default::default(),
         }
     }

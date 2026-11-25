@@ -237,11 +237,8 @@ fn main() -> ExitCode {
             Stop::Exited(status) => return ExitCode::from(status),
             Stop::BudgetUsed | Stop::NeedInput => {}
             Stop::Killed(signal) => return ExitCode::from(128 + signal as u8),
-            Stop::Fault(trap) => {
-                eprintln!(
-                    "emulator: {trap:?} at pc {:08x}\n{}",
-                    machine.cpu.pc, machine.cpu
-                );
+            Stop::Fault { trap, pc } => {
+                eprintln!("emulator: {trap:?} at pc {pc:08x}\n{}", machine.registers());
                 return ExitCode::from(139);
             }
         }

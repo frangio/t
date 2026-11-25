@@ -328,7 +328,7 @@ impl Session {
             Stop::NeedInput => "input".into(),
             Stop::Exited(status) => format!("exited with status {status}"),
             Stop::Killed(signal) => format!("killed by signal {signal}"),
-            Stop::Fault(trap) => format!("{trap:?} at pc {:08x}", self.machine.cpu.pc),
+            Stop::Fault { trap, pc } => format!("{trap:?} at pc {pc:08x}"),
         }
     }
 
