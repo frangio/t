@@ -51,16 +51,55 @@ pub struct Stat {
     pub blocks: u32,
 }
 
+/// How [`Host::open`] opens a file, decoded from Linux/SPARC's open flags.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OpenFlags {
+    /// Whether the file descriptor may be read, and written.
+    pub read: bool,
+    pub write: bool,
+    /// Writes go to the end of the file. Only with write.
+    pub append: bool,
+    /// A missing file is created.
+    pub create: bool,
+    /// An existing file is an error, EEXIST. Only with create.
+    pub exclusive: bool,
+    /// An existing file is emptied. Only with write.
+    pub truncate: bool,
+}
+
+impl OpenFlags {
+    /// Decodes the access mode, O_RDONLY 0, O_WRONLY 1 or O_RDWR 2, and
+    /// O_APPEND 0x8, O_CREAT 0x200, O_TRUNC 0x400 and O_EXCL 0x800.
+    fn decode(flags: u32) -> Result<OpenFlags, Errno> {
+        let (read, write) = match flags & 3 {
+            0 => (true, false),
+            1 => (false, true),
+            2 => (true, true),
+            _ => return Err(EINVAL),
+        };
+        let create = flags & 0x200 != 0;
+        Ok(OpenFlags {
+            read,
+            write,
+            append: write && flags & 0x8 != 0,
+            create,
+            exclusive: create && flags & 0x800 != 0,
+            truncate: write && flags & 0x400 != 0,
+        })
+    }
+}
+
 /// The files and processes that system calls reach. Paths are as the
 /// program passed them, and file descriptors are the program's.
 pub trait Host {
-    /// Returning EAGAIN means there is no input yet: the machine stops with
-    /// [`Stop::NeedInput`] and makes the read again when run again.
-    fn read(&mut self, fd: u32, buf: &mut [u8]) -> Result<usize, Errno>;
+    /// Returns the number of bytes read, or None if fd has no input yet:
+    /// then the machine stops with [`Stop::NeedInput`] and makes the read
+    /// again when run again. EINTR makes the read again too, unless a
+    /// signal's handler without SA_RESTART runs first; other errors,
+    /// including EAGAIN, are the program's.
+    fn read(&mut self, fd: u32, buf: &mut [u8]) -> Result<Option<usize>, Errno>;
     fn write(&mut self, fd: u32, data: &[u8]) -> Result<usize, Errno>;
-    /// Takes Linux/SPARC open flags: O_APPEND 0x8, O_CREAT 0x200, O_TRUNC
-    /// 0x400 and O_EXCL 0x800, besides the access mode.
-    fn open(&mut self, path: &[u8], flags: u32, mode: u32) -> Result<u32, Errno>;
+    fn open(&mut self, path: &[u8], flags: OpenFlags, mode: u32) -> Result<u32, Errno>;
     fn close(&mut self, fd: u32) -> Result<(), Errno>;
     fn link(&mut self, from: &[u8], to: &[u8]) -> Result<(), Errno>;
     fn unlink(&mut self, path: &[u8]) -> Result<(), Errno>;
@@ -95,7 +134,7 @@ impl Machine {
                 match result {
                     // Make the call again when there is input, or after a
                     // signal's handler if it has SA_RESTART.
-                    Err(EAGAIN) => {
+                    Ok(None) => {
                         self.signals.waiting = true;
                         return Some(Stop::NeedInput);
                     }
@@ -104,10 +143,12 @@ impl Machine {
                         self.poll_signals(host);
                         return None;
                     }
-                    result => result.and_then(|n| {
-                        self.mem.write_bytes(b, &buf[..n])?;
-                        Ok(n as u32)
-                    }),
+                    Ok(Some(n)) => self
+                        .mem
+                        .write_bytes(b, &buf[..n])
+                        .map(|()| n as u32)
+                        .map_err(Errno::from),
+                    Err(errno) => Err(errno),
                 }
             }
             4 => {
@@ -117,7 +158,7 @@ impl Machine {
                     .map_err(Errno::from)
                     .and_then(|()| host.write(a, &buf).map(|n| n as u32))
             }
-            5 => path(a).and_then(|p| host.open(&p, b, c)),
+            5 => path(a).and_then(|p| host.open(&p, OpenFlags::decode(b)?, c)),
             6 => host.close(a).map(|()| 0),
             9 => path(a)
                 .and_then(|from| host.link(&from, &path(b)?))
@@ -203,5 +244,141 @@ impl Machine {
             buf[offset..][..4].copy_from_slice(&value.to_be_bytes());
         }
         self.mem.write_bytes(addr, &buf)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    /// A host whose reads give the results it is told to, which reads
+    /// fill with b'x', and which records the flags of the last open.
+    #[derive(Default)]
+    struct Script {
+        reads: VecDeque<Result<Option<usize>, Errno>>,
+        opened: Option<OpenFlags>,
+    }
+
+    impl Host for Script {
+        fn read(&mut self, _: u32, buf: &mut [u8]) -> Result<Option<usize>, Errno> {
+            buf.fill(b'x');
+            self.reads.pop_front().unwrap()
+        }
+        fn open(&mut self, _: &[u8], flags: OpenFlags, _: u32) -> Result<u32, Errno> {
+            self.opened = Some(flags);
+            Ok(3)
+        }
+        fn clock(&mut self) -> u64 {
+            0
+        }
+        fn signals(&mut self) -> u32 {
+            0
+        }
+        fn write(&mut self, _: u32, _: &[u8]) -> Result<usize, Errno> {
+            unreachable!()
+        }
+        fn close(&mut self, _: u32) -> Result<(), Errno> {
+            unreachable!()
+        }
+        fn link(&mut self, _: &[u8], _: &[u8]) -> Result<(), Errno> {
+            unreachable!()
+        }
+        fn unlink(&mut self, _: &[u8]) -> Result<(), Errno> {
+            unreachable!()
+        }
+        fn chdir(&mut self, _: &[u8]) -> Result<(), Errno> {
+            unreachable!()
+        }
+        fn getcwd(&mut self) -> Result<Vec<u8>, Errno> {
+            unreachable!()
+        }
+        fn stat(&mut self, _: &[u8]) -> Result<Stat, Errno> {
+            unreachable!()
+        }
+        fn fsync(&mut self, _: u32) -> Result<(), Errno> {
+            unreachable!()
+        }
+        fn readable(&mut self, _: u32) -> Result<u32, Errno> {
+            unreachable!()
+        }
+    }
+
+    /// Makes system call number with %o0 to %o2 from a trap at 0x1000,
+    /// giving the stop and then %o0, the carry flag and PC.
+    fn call(
+        m: &mut Machine,
+        host: &mut Script,
+        number: u32,
+        args: [u32; 3],
+    ) -> (Option<Stop>, u32, bool, u32) {
+        (m.cpu.pc, m.cpu.npc) = (0x1000, 0x1004);
+        m.cpu.set(1, number);
+        for (r, value) in (8..).zip(args) {
+            m.cpu.set(r, value);
+        }
+        let stop = m.syscall(host);
+        (stop, m.cpu.get(8), m.cpu.c, m.cpu.pc)
+    }
+
+    #[test]
+    fn pending_read_waits_and_eagain_returns() {
+        let mut m = Machine::new_for_test();
+        m.mem.stack = 0x1_0000..0x2_0000;
+        let mut host = Script {
+            reads: [Ok(None), Err(EINTR), Err(EAGAIN), Ok(Some(2))].into(),
+            ..Script::default()
+        };
+        let read = [0, 0x1_8000, 16];
+        // No input yet: the machine stops at the trap, to read again.
+        assert_eq!(
+            call(&mut m, &mut host, 3, read),
+            (Some(Stop::NeedInput), 0, false, 0x1000)
+        );
+        assert!(m.signals.waiting);
+        // Interrupted without a signal to deliver: read again.
+        assert_eq!(call(&mut m, &mut host, 3, read).3, 0x1000);
+        // EAGAIN is the program's to see.
+        assert_eq!(
+            call(&mut m, &mut host, 3, read),
+            (None, EAGAIN, true, 0x1004)
+        );
+        assert!(!m.signals.waiting);
+        assert_eq!(call(&mut m, &mut host, 3, read), (None, 2, false, 0x1004));
+        let mut got = [0; 3];
+        m.mem.read_bytes(0x1_8000, &mut got).unwrap();
+        assert_eq!(got, *b"xx\0", "only the bytes read are stored");
+    }
+
+    #[test]
+    fn open_flags_are_decoded() {
+        let mut m = Machine::new_for_test();
+        m.mem.stack = 0x1_0000..0x2_0000;
+        m.mem.write_bytes(0x1_8000, b"f\0").unwrap();
+        let mut open = |flags| {
+            let mut host = Script::default();
+            let (_, result, failed, _) = call(&mut m, &mut host, 5, [0x1_8000, flags, 0o644]);
+            (host.opened, failed.then_some(result))
+        };
+        let flags = |read, write, append, create, exclusive, truncate| {
+            (
+                Some(OpenFlags {
+                    read,
+                    write,
+                    append,
+                    create,
+                    exclusive,
+                    truncate,
+                }),
+                None,
+            )
+        };
+        // O_RDONLY | O_TRUNC | O_APPEND neither truncates nor writes.
+        assert_eq!(open(0x408), flags(true, false, false, false, false, false));
+        // O_WRONLY | O_CREAT | O_EXCL
+        assert_eq!(open(0xa01), flags(false, true, false, true, true, false));
+        // O_RDWR | O_APPEND | O_TRUNC, and O_EXCL without O_CREAT
+        assert_eq!(open(0xc0a), flags(true, true, true, false, false, true));
+        assert_eq!(open(3), (None, Some(EINVAL)));
     }
 }

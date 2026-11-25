@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use emulator::{Errno, Host, Machine, SIGINT, Stat, Stop, errno::*};
+use emulator::{Errno, Host, Machine, OpenFlags, SIGINT, Stat, Stop, errno::*};
 use wasm_bindgen::prelude::*;
 
 const HOME: &str = "/home/t";
@@ -25,7 +25,8 @@ struct File {
 struct OpenFile {
     path: String,
     pos: usize,
-    append: bool,
+    /// The open flags, for the access the file descriptor allows.
+    flags: OpenFlags,
 }
 
 enum Fd {
@@ -37,8 +38,10 @@ struct Browser {
     files: BTreeMap<String, File>,
     fds: Vec<Option<Fd>>,
     cwd: String,
-    input: VecDeque<u8>,
-    end_of_input: bool,
+    /// Terminal input, as the page submitted it: each record is a line
+    /// that Enter ended, or what Ctrl-D sent, which is empty, for end of
+    /// file, on an empty line. A read takes from the first record only.
+    input: VecDeque<Vec<u8>>,
     output: Vec<u8>,
     interrupted: bool,
     /// Files written, created or removed since the page last asked.
@@ -105,41 +108,44 @@ fn get(fds: &mut [Option<Fd>], fd: u32) -> Result<&mut Fd, Errno> {
 }
 
 impl Host for Browser {
-    fn read(&mut self, fd: u32, buf: &mut [u8]) -> Result<usize, Errno> {
+    fn read(&mut self, fd: u32, buf: &mut [u8]) -> Result<Option<usize>, Errno> {
         let file = match get(&mut self.fds, fd)? {
-            Fd::File(f) => f,
-            // A terminal read gives at most one line.
-            Fd::Terminal if self.input.is_empty() && self.end_of_input => {
-                self.end_of_input = false;
-                return Ok(0);
-            }
-            Fd::Terminal if self.input.is_empty() => return Err(EAGAIN),
+            Fd::File(f) if f.flags.read => f,
+            Fd::File(_) => return Err(EBADF),
+            // Reading nothing leaves an end of file for the next read.
+            Fd::Terminal if buf.is_empty() => return Ok(Some(0)),
+            // A terminal read gives at most one record, and what it leaves
+            // of it stays first.
             Fd::Terminal => {
-                let line = self
-                    .input
-                    .iter()
-                    .position(|&b| b == b'\n')
-                    .map_or(self.input.len(), |i| i + 1);
-                let n = line.min(buf.len());
-                for (b, byte) in buf.iter_mut().zip(self.input.drain(..n)) {
-                    *b = byte;
+                let Some(record) = self.input.front_mut() else {
+                    return Ok(None);
+                };
+                let n = record.len().min(buf.len());
+                buf[..n].copy_from_slice(&record[..n]);
+                record.drain(..n);
+                if record.is_empty() {
+                    self.input.pop_front();
                 }
-                return Ok(n);
+                return Ok(Some(n));
             }
         };
         let data = self.files.get(&file.path).map_or(&[][..], |f| &f.data);
         let n = buf.len().min(data.len().saturating_sub(file.pos));
         buf[..n].copy_from_slice(&data[file.pos..][..n]);
         file.pos += n;
-        Ok(n)
+        Ok(Some(n))
     }
 
     fn write(&mut self, fd: u32, bytes: &[u8]) -> Result<usize, Errno> {
-        let Fd::File(f) = get(&mut self.fds, fd)? else {
-            self.output.extend_from_slice(bytes);
-            return Ok(bytes.len());
+        let f = match get(&mut self.fds, fd)? {
+            Fd::File(f) if f.flags.write => f,
+            Fd::File(_) => return Err(EBADF),
+            Fd::Terminal => {
+                self.output.extend_from_slice(bytes);
+                return Ok(bytes.len());
+            }
         };
-        let (path, mut pos, append) = (f.path.clone(), f.pos, f.append);
+        let (path, mut pos, append) = (f.path.clone(), f.pos, f.flags.append);
         let data = &mut self.file_mut(&path)?.data;
         if append {
             pos = data.len();
@@ -154,22 +160,21 @@ impl Host for Browser {
         Ok(bytes.len())
     }
 
-    fn open(&mut self, p: &[u8], flags: u32, _mode: u32) -> Result<u32, Errno> {
+    fn open(&mut self, p: &[u8], flags: OpenFlags, _mode: u32) -> Result<u32, Errno> {
         let path = self.resolve(p)?;
-        let writable = flags & 3 != 0;
         if self.is_dir(&path) {
             return Err(EISDIR);
         }
         if !self.files.contains_key(&path) {
             let parent = &path[..path.rfind('/').unwrap()];
-            if flags & 0x200 == 0 || !(parent.is_empty() || self.is_dir(parent)) {
+            if !flags.create || !(parent.is_empty() || self.is_dir(parent)) {
                 return Err(ENOENT);
             }
             self.add(path.clone(), Vec::new());
             self.changed.insert(path.clone());
-        } else if flags & 0xa00 == 0xa00 {
+        } else if flags.exclusive {
             return Err(EEXIST);
-        } else if flags & 0x400 != 0 && writable {
+        } else if flags.truncate {
             self.file_mut(&path)?.data.clear();
         }
         let fd = self
@@ -183,7 +188,7 @@ impl Host for Browser {
         self.fds[fd] = Some(Fd::File(OpenFile {
             path,
             pos: 0,
-            append: flags & 0x8 != 0,
+            flags,
         }));
         Ok(fd as u32)
     }
@@ -266,7 +271,7 @@ impl Host for Browser {
 
     fn readable(&mut self, fd: u32) -> Result<u32, Errno> {
         let n = match get(&mut self.fds, fd)? {
-            Fd::Terminal => self.input.len(),
+            Fd::Terminal => self.input.iter().map(Vec::len).sum(),
             Fd::File(f) => self
                 .files
                 .get(&f.path)
@@ -308,7 +313,6 @@ impl Session {
             fds: vec![Some(Fd::Terminal), Some(Fd::Terminal), Some(Fd::Terminal)],
             cwd: HOME.to_string(),
             input: VecDeque::new(),
-            end_of_input: false,
             output: Vec::new(),
             interrupted: false,
             changed: BTreeSet::new(),
@@ -332,14 +336,18 @@ impl Session {
         }
     }
 
-    /// Gives T terminal input.
+    /// Gives T a line of terminal input, or what Ctrl-D sends of a line,
+    /// which T's reads take apart from the input before and after it.
     pub fn input(&mut self, bytes: &[u8]) {
-        self.host.input.extend(bytes);
+        if !bytes.is_empty() {
+            self.host.input.push_back(bytes.to_vec());
+        }
     }
 
-    /// Makes T's next terminal read that finds no input return 0, as Ctrl-D does.
+    /// Makes T's terminal read return 0 after the input given so far, as
+    /// Ctrl-D does on an empty line.
     pub fn end_input(&mut self) {
-        self.host.end_of_input = true;
+        self.host.input.push_back(Vec::new());
     }
 
     /// Sends T SIGINT, as Ctrl-C does.
@@ -365,5 +373,73 @@ impl Session {
     /// Creates or replaces a file, without counting it as a change.
     pub fn add_file(&mut self, path: &str, data: Vec<u8>) {
         self.host.add(path.to_string(), data);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn browser() -> Browser {
+        let mut host = Browser {
+            files: BTreeMap::new(),
+            fds: vec![Some(Fd::Terminal)],
+            cwd: HOME.to_string(),
+            input: VecDeque::new(),
+            output: Vec::new(),
+            interrupted: false,
+            changed: BTreeSet::new(),
+            clock: 0,
+        };
+        host.add(format!("{HOME}/f"), b"old".to_vec());
+        host
+    }
+
+    /// Terminal reads of up to n bytes until one finds no input.
+    fn reads(host: &mut Browser, n: usize) -> Vec<String> {
+        let mut got = Vec::new();
+        let mut buf = vec![0; n];
+        while let Some(k) = host.read(0, &mut buf).unwrap() {
+            got.push(String::from_utf8(buf[..k].to_vec()).unwrap());
+        }
+        got
+    }
+
+    #[test]
+    fn terminal_reads_keep_submissions_apart() {
+        let mut host = browser();
+        assert_eq!(host.read(0, &mut [0; 8]), Ok(None), "no input is pending");
+        // "ab" and Ctrl-D, Ctrl-D, "cdefg" and Enter, Ctrl-D, Ctrl-D.
+        for record in [&b"ab"[..], b"", b"cdefg\n", b"", b""] {
+            host.input.push_back(record.to_vec());
+        }
+        assert_eq!(host.readable(0), Ok(8));
+        assert_eq!(host.read(0, &mut []), Ok(Some(0)), "reading nothing");
+        assert_eq!(reads(&mut host, 4), ["ab", "", "cdef", "g\n", "", ""]);
+        assert_eq!(host.readable(0), Ok(0));
+    }
+
+    #[test]
+    fn file_descriptors_keep_their_access() {
+        let mut host = browser();
+        let rdonly = OpenFlags {
+            read: true,
+            ..OpenFlags::default()
+        };
+        let fd = host.open(b"f", rdonly, 0).unwrap();
+        assert_eq!(host.write(fd, b"new"), Err(EBADF));
+        let mut buf = [0; 8];
+        assert_eq!(host.read(fd, &mut buf), Ok(Some(3)));
+        assert_eq!(&buf[..3], b"old");
+
+        let wronly = OpenFlags {
+            write: true,
+            append: true,
+            ..OpenFlags::default()
+        };
+        let fd = host.open(b"f", wronly, 0).unwrap();
+        assert_eq!(host.read(fd, &mut buf), Err(EBADF));
+        assert_eq!(host.write(fd, b"!"), Ok(1));
+        assert_eq!(host.files[&format!("{HOME}/f")].data, b"old!");
     }
 }

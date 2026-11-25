@@ -15,7 +15,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use emulator::{Errno, Host, Machine, SIGINT, Stat, Stop, errno::*};
+use emulator::{Errno, Host, Machine, OpenFlags, SIGINT, Stat, Stop, errno::*};
 
 /// Set when the emulator gets SIGINT, to pass it on to the program.
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
@@ -42,6 +42,9 @@ fn path(p: &[u8]) -> &Path {
 
 /// The Linux/SPARC error number for a host error.
 fn errno(e: io::Error) -> Errno {
+    if e.raw_os_error() == Some(libc::EBADF) {
+        return EBADF; // such as reading a file opened only for writing
+    }
     match e.kind() {
         ErrorKind::NotFound => ENOENT,
         ErrorKind::PermissionDenied => EACCES,
@@ -53,6 +56,7 @@ fn errno(e: io::Error) -> Errno {
         ErrorKind::StorageFull => ENOSPC,
         ErrorKind::InvalidFilename => ENAMETOOLONG,
         ErrorKind::Interrupted => EINTR,
+        ErrorKind::WouldBlock => EAGAIN,
         _ => EIO,
     }
 }
@@ -67,7 +71,8 @@ impl Native {
 }
 
 impl Host for Native {
-    fn read(&mut self, fd: u32, buf: &mut [u8]) -> Result<usize, Errno> {
+    /// Never pending: reads block until there is input.
+    fn read(&mut self, fd: u32, buf: &mut [u8]) -> Result<Option<usize>, Errno> {
         match self.fd(fd)? {
             // Not io::stdin(), which reads ahead and retries on EINTR.
             Fd::Stdin => match unsafe { libc::read(0, buf.as_mut_ptr().cast(), buf.len()) } {
@@ -77,6 +82,7 @@ impl Host for Native {
             Fd::File(f) => f.read(buf),
             _ => return Err(EBADF),
         }
+        .map(Some)
         .map_err(errno)
     }
 
@@ -93,15 +99,14 @@ impl Host for Native {
         .map_err(errno)
     }
 
-    fn open(&mut self, p: &[u8], flags: u32, mode: u32) -> Result<u32, Errno> {
-        let access = flags & 3;
+    fn open(&mut self, p: &[u8], flags: OpenFlags, mode: u32) -> Result<u32, Errno> {
         let file = OpenOptions::new()
-            .read(access != 1)
-            .write(access != 0)
-            .append(flags & 0x8 != 0)
-            .truncate(flags & 0x400 != 0)
-            .create(flags & 0x200 != 0)
-            .create_new(flags & 0xa00 == 0xa00)
+            .read(flags.read)
+            .write(flags.write)
+            .append(flags.append)
+            .truncate(flags.truncate)
+            .create(flags.create)
+            .create_new(flags.exclusive)
             .mode(mode)
             .open(path(p))
             .map_err(errno)?;

@@ -476,9 +476,9 @@ mod tests {
     struct ScriptedClock(u64);
 
     impl Host for ScriptedClock {
-        fn read(&mut self, _: u32, _: &mut [u8]) -> Result<usize, Errno> {
+        fn read(&mut self, _: u32, _: &mut [u8]) -> Result<Option<usize>, Errno> {
             self.0 += 1000;
-            Ok(0)
+            Ok(Some(0))
         }
         fn write(&mut self, _: u32, _: &[u8]) -> Result<usize, Errno> {
             self.0 += 1;
@@ -490,7 +490,7 @@ mod tests {
         fn signals(&mut self) -> u32 {
             0
         }
-        fn open(&mut self, _: &[u8], _: u32, _: u32) -> Result<u32, Errno> {
+        fn open(&mut self, _: &[u8], _: crate::OpenFlags, _: u32) -> Result<u32, Errno> {
             unimplemented!()
         }
         fn close(&mut self, _: u32) -> Result<(), Errno> {
