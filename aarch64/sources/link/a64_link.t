@@ -1,15 +1,11 @@
 (herald a64_link (env t (link defs)))
 
 ;;; The AArch64 linker, from pmax_link.t, with its ECOFF writer replaced
-;;; by the simpler format that WRITE-LINK-FILE describes.
-
-;;; Look at a Unix a.out description and template.doc
+;;; by an ELF one (a64_elf.t, which the caller loads first).
 
 (define (link modules out-spec)
   (really-link modules 'ao out-spec 'o))
 
-(define-constant RELOC-SIZE 8)
-(define-constant MAGIC #x162)
 (define-constant TEXT-SYM 1)
 (define-constant DATA-SYM 3)
 
@@ -62,8 +58,9 @@
     (set-table-entry *reloc-table* foreign desc)
     (generate-slot-relocation name (fx+ addr 4))
     (push (area-objects heap) desc)                
-    (cymbal-thunk (symbol->string name) 0)
-    (reloc-thunk (fx+ addr 8) (lstate-symbol-count *lstate*) #x90)
+    (cymbal-thunk (symbol->string name) nil)
+    ;; Against its symbol, after the null and section symbols.
+    (reloc-thunk (fx+ addr 8) (fx+ (lstate-symbol-count *lstate*) 2) #x90)
     (modify (lstate-symbol-count *lstate*) (lambda (x) (fx+ x 1)))
     desc))
 
@@ -71,7 +68,10 @@
   (let ((area (lstate-impure *lstate*))
         (type (var-value-type var)))
    (cond (type
-    (cond ((and external? (neq? (var-node-value var) NONVALUE))
+    ;; Only the entry points that start.S jumps to: other names would
+    ;; clash with the runtime's.
+    (cond ((and external? (neq? (var-node-value var) NONVALUE)
+                (memq? (var-node-name var) '(big_bang interrupt_dispatcher)))
            (cymbal-thunk (string-downcase! (symbol->string (var-node-name var)))
                          (unit-var-value (var-node-value var)))
            (modify (lstate-symbol-count *lstate*) (lambda (x) (fx+ x 1)))))
@@ -111,14 +111,12 @@
             
 (lset the-string-table nil)
 
+;;; A global symbol, undefined (a C function) if VALUE is false, else at
+;;; offset VALUE in the impure area.
 (define (cymbal-thunk stryng value)
  (push (lstate-symbols *lstate*)
-  (object (lambda (stream)
-            (if (fx= value 0)            ; undefined external (foreign)
-                (write-int stream 0)
-                (write-data stream value))
-            (write-int stream (string-length stryng))
-            (write-string stream stryng))
+  (object (lambda (stream a)
+            (elf-symbol stream a (and value (fx+ pure-size value))))
           ((cymbal-thunk.stryng self) stryng))))
 
 (define-operation (cymbal-thunk.stryng thunk))
@@ -141,6 +139,12 @@
   (write-int stream (fx+ pure-size int)))
 
 (define (write-int stream int)
+  (cond ((and (not (null? pending-relocs))
+              (fx= (car (car pending-relocs)) image-position))
+         (let ((item (car pending-relocs)))
+           (if (fxn= (cddr item) #x90)
+               (set (cadr item) int)))
+         (pop pending-relocs)))
   (write-half stream int)
   (let ((int (fixnum-ashr int 16)))
     (write-half stream int)))
@@ -151,7 +155,17 @@
     (write-byte stream int)))
 
 (define-integrable (write-byte stream n)
+  (set image-position (fx+ image-position 1))
   (writec stream (ascii->char (fixnum-logand n 255))))
+
+;;; linker.t's WRITE-BLOCK, counting the bytes it writes, from START up to
+;;; LEN.
+(let ((write-block-1 write-block))
+  (set write-block
+       (lambda (port obj start len)
+         (if (fx> len start)
+             (set image-position (fx+ image-position (fx- len start))))
+         (write-block-1 port obj start len))))
 
 (define (write-fixnum stream fixnum)
   (write-half stream (fixnum-ashl fixnum 2))
@@ -159,36 +173,38 @@
 
 
 
-;;; The image, all little-endian 32-bit words:
-;;;   magic #x34364154 ("TA64"), text size, data size, the number of
-;;;   relocations and the number of symbols;
-;;;   text, then data, each a multiple of 16 bytes;
-;;;   relocations, each the image offset of a word and then its kind:
-;;;     TEXT-SYM or DATA-SYM: the word is an image offset;
-;;;     #x10000 + n: the word is the address of symbol n, plus its value;
-;;;   symbols, each a value (an image offset, or 0 for an undefined
-;;;   symbol: a C function T calls), the length of its name, and the name.
+;;; Each relocation's addend is the word that the image has at its address,
+;;; an offset in the image, which WRITE-INT notes as it writes the image.
+;;; IMAGE-POSITION counts the bytes of the image written so far, and
+;;; PENDING-RELOCS are the relocations at or after it, in order.
+
+(lset image-position 0)
+(lset pending-relocs '())
 
 (define (write-link-file stream)
-  (modify (lstate-symbols *lstate*) reverse!)
   (pad-area (lstate-pure *lstate*))
   (pad-area (lstate-impure *lstate*))
   (set pure-size (area-frontier (lstate-pure *lstate*)))
-  (write-half stream #x4154)
-  (write-half stream #x3436)
-  (write-int stream (area-frontier (lstate-pure *lstate*)))
-  (write-int stream (area-frontier (lstate-impure *lstate*)))
-  (write-int stream (length (lstate-data-reloc *lstate*)))
-  (write-int stream (length (lstate-symbols *lstate*)))
-  (write-area stream (lstate-pure *lstate*))
-  (write-area stream (lstate-impure *lstate*))
-  (walk (lambda (item)
-	  (destructure (((addr . (lw .  hb)) item))
-	    (write-data stream addr)
-	    (write-int stream (if (fx= hb #x90) (fx+ #x10000 lw) lw))))
-        (sort-list! (lstate-data-reloc *lstate*)
-                    (lambda (x y) (fx< (car x) (car y)))))
-  (walk (lambda (cym) (cym stream)) (lstate-symbols *lstate*)))
+  (let ((size (fx+ pure-size (area-frontier (lstate-impure *lstate*))))
+        (relocs (sort-list! (lstate-data-reloc *lstate*)
+                            (lambda (x y) (fx< (car x) (car y)))))
+        (cyms (reverse (lstate-symbols *lstate*))))
+    (walk (lambda (item) (set (car item) (fx+ pure-size (car item)))) relocs)
+    (write-elf-header stream size (length relocs) cyms)
+    (set image-position 0)
+    (set pending-relocs relocs)
+    (write-area stream (lstate-pure *lstate*))
+    (write-area stream (lstate-impure *lstate*))
+    (if (or (fxn= image-position size) (not (null? pending-relocs)))
+        (error "image is ~d bytes, not ~d, or a relocated word was not written"
+               image-position size))
+    (walk (lambda (item)
+            (destructure (((offset . (lw . hb)) item))
+              (if (fx= hb #x90)
+                  (elf-rela stream offset lw 0)
+                  (elf-rela stream offset 1 lw))))
+          relocs)
+    (write-elf-tables stream size (length relocs) cyms)))
 
 (define (write-area stream area)
   (walk (lambda (x) (write-store x stream))

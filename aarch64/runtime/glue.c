@@ -11,7 +11,7 @@
  * T's view of Linux (the sys/unix_*.t files it shares with SPARC) is
  * Linux/SPARC's: its signal numbers, open flags and the 32-bit layouts of
  * struct sigaction, itimerval and stat. The t_ functions below translate;
- * ta64.py points T's calls to them.
+ * build.sh points T's calls to them.
  */
 #include <errno.h>
 #include <fcntl.h>
