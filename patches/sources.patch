@@ -6,8 +6,6 @@ runtime provides it, instead of SunOS's:
 - sparckernel.t: the interrupt dispatcher reads the interrupted registers
   from Linux's struct pt_regs, which the runtime's t_sigtramp passes,
   instead of a SunOS sigcontext; and no vadvise, SunOS's paging advice.
-- vm_port.t, unix_sparc.t: MAYBE-READ-CHAR (and so CHAR-READY?) asks poll
-  whether input is waiting, instead of ioctl FIONREAD.
 - unix_port.t: getcwd instead of getwd, and $USER instead of getlogin.
 - unix_float.t: sscanf's C99 %lf for SunOS's %F.
 
@@ -217,49 +215,3 @@ index 73e579c..76b4cc2 100644
  
  (define-foreign r-unix-system
    (system (in rep/string command))
-diff --git a/sys/unix_sparc.t b/sys/unix_sparc.t
-index 1ded0f1..d43237e 100644
---- a/sys/unix_sparc.t
-+++ b/sys/unix_sparc.t
-@@ -6,10 +6,6 @@
- 
- (define-constant number-of-signals 27)   ;4.2
- 
--(define FIONREAD (make-bytev 4))
--(set (bref-16-u fionread 0) #x4004)
--(set (bref-16-u fionread 2) #x667f)
--
- ;;; handler-types (Htype): A = asynchronous, E = exception, D = default,
- ;;; I = ignore
- ;;; (sig# handler-type handler description)
-diff --git a/sys/vm_port.t b/sys/vm_port.t
-index 16ef390..6ffbc18 100644
---- a/sys/vm_port.t
-+++ b/sys/vm_port.t
-@@ -68,15 +68,20 @@
-              (end-of-file iob)
-              (vm-read-char iob)))))
- 
--(define-foreign unix_ioctl ("ioctl" (in rep/integer) (in rep/extend) 
--				    (in rep/extend))
--  ignore)
-+;;; POLLFD is a struct pollfd: fd, events (POLLIN) and revents. poll
-+;;; reports input waiting, or end of file, which read returns at once.
- 
--(let ((result (make-bytev 4)))
-+(define-foreign unix-poll ("poll" (in rep/extend) (in rep/integer)
-+                                (in rep/integer))
-+  rep/integer)
-+
-+(let ((pollfd (make-bytev 8)))
-   (define (VM-MAYBE-READ-CHAR iob)
-     (if (and (fx>= (iob-offset iob) (iob-limit iob))
--	     (block (unix_ioctl (iob-xeno iob) FIONREAD result)
--		    (fx= (mref-integer result 0) 0)))
-+	     (block (set (mref-integer pollfd 0) (iob-xeno iob))
-+		    (set (mref-16-u pollfd 4) 1)
-+		    (set (mref-16-u pollfd 6) 0)
-+		    (fx= (unix-poll pollfd 1 0) 0)))
- 	'#f
- 	(vm-read-char iob))))
- 

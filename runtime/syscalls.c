@@ -104,10 +104,14 @@ int stat(const char *path, struct stat *buf)
 	return SYSCALL(LINUX_stat, path, buf, 0);
 }
 
-/* poll(2): T only asks, with a timeout of 0, whether input is waiting. */
-int poll(void *fds, unsigned long n, int timeout)
+/*
+ * ioctl(2). T declares the request as rep/extend, so it passes the address
+ * of its FIONREAD constant instead of the value. Linux/SPARC kept SunOS's
+ * request numbers.
+ */
+int ioctl(int fd, const unsigned long *request, void *arg)
 {
-	return SYSCALL(LINUX_poll, fds, n, timeout);
+	return SYSCALL(LINUX_ioctl, fd, *request, arg);
 }
 
 char *getcwd(char *buf, size_t size)

@@ -23,7 +23,6 @@ enum {
 	LINUX_rt_sigprocmask = 103,
 	LINUX_getrusage = 117,
 	LINUX_getcwd = 119,
-	LINUX_poll = 153,
 	LINUX_exit_group = 188,
 };
 
