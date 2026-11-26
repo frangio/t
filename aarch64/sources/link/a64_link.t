@@ -194,7 +194,16 @@
   (walk (lambda (x) (write-store x stream))
         (reverse! (area-objects area))))
 
-(define (write-map-entry stream name value) nil)
+;;; The map: each global whose value is a procedure of the system or
+;;; another object in the impure area, with its offset in that area
+;;; (tagged, for a procedure).
+(define (write-map-entry stream name value)
+  (cond ((unit-loc? value)
+         (format stream "~a ~d~%" name (unit-var-value value)))
+        ((table-entry *reloc-table* value)
+         => (lambda (desc)
+              (if (eq? (heap-stored desc) (lstate-impure *lstate*))
+                  (format stream "~a ~d~%" name (heap-offset desc)))))))
 
 (define (pad-area area)
   (let ((rem (fixnum-remainder (area-frontier area) 16)))

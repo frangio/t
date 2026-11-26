@@ -294,14 +294,15 @@
      (format nil "~au ~a,[~a,#~d]" (op-name op) (xname rt) (xname rn) imm))
     ((identification self) "ldstu")))
 
-;;; Rt and [Rn + Rm]; OP is the scaled form's opcode.
+;;; Rt and [Rn + Wm, sxtw]; OP is the scaled form's opcode. Offsets are
+;;; 32-bit T values, which may be negative.
 (define a64/ldstr
   (object (lambda (bv i op rt rn rm)
 	    (set-word bv i
 		      (fx-ior (register-op op) rm)
-		      (fx-ior #x6800 (fx-ior (fixnum-ashl rn 5) rt))))
+		      (fx-ior #xC800 (fx-ior (fixnum-ashl rn 5) rt))))
     ((instruction-as-string self i op rt rn rm)
-     (format nil "~a ~a,[~a,~a]" (op-name op) (xname rt) (xname rn) (xname rm)))
+     (format nil "~a ~a,[~a,w~d,sxtw]" (op-name op) (xname rt) (xname rn) rm))
     ((identification self) "ldstr")))
 
 ;;; MOVZ, MOVN or MOVK of a 16-bit immediate, shifted by 16 * HW.

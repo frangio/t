@@ -244,6 +244,8 @@
 	       (foreign-arg-in in (lambda (from)
 				    (pointer->rep from AN (car reps))))
 	       (emit risc/store 'l AN (reg-offset ssp i)))
+	     ;; The C function's address, through P, before P is overwritten.
+	     (load-foreign-address node foreign)
 	     (do ((reps rep-list (cdr reps))
 		  (in A1 (fx+ in 1)))
 		 ((or (null? reps) (fx> in 8)))
@@ -252,12 +254,11 @@
 		 (fx> (length rep-list) 2))
 	     (bug "Can't deal with this mix of float reps"))
 	    (else
+	     (load-foreign-address node foreign)
 	     (asemit a64/ldstu (list op/ldr-d 0 (rnum A1) double/low-offset))
 	     (if (cdr rep-list)
 		 (asemit a64/ldstu (list op/ldr-d 1 (rnum A2)
 					 double/low-offset)))))
-      (generate-move (lookup-value node (leaf-value foreign)) an)
-      (emit risc/load 'l (reg-offset an 6) an)
       (asemit a64/br (list op/blr (rnum an)))
       (generate-move zero extra-args)
       (generate-move zero extra)
@@ -282,6 +283,11 @@
        (rep->pointer P A1  (leaf-value value-rep))
        (generate-move zero p))))
     (emit risc/store 'l zero (reg-offset nil-reg slink/saved-ssp)))
+
+;;; Load the address of the C function that FOREIGN names into AN.
+(define (load-foreign-address node foreign)
+  (generate-move (lookup-value node (leaf-value foreign)) an)
+  (emit risc/load 'l (reg-offset an 6) an))
 
 ;;; Call PROC with the register that holds foreign argument IN (A1 is the
 ;;; first): an argument register, or else a slot in EXTRA-ARGS.
