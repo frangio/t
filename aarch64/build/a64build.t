@@ -23,9 +23,53 @@
 
 ;;; After compile-support: set up to compile the system's files, as
 ;;; pmaxbuild.t's compile-sources does.
-(*define user-env 'a64-init
+(define (a64-init)
+  (orbit-a64-init 't3_primops)
+  (set (table-entry *modules* 'bignum) '(osys risc_bignum))
+  ;; Primop comexes in .ai files hold AArch64 code; never run them here,
+  ;; evaluate the primops from source instead (inf_files.t).
+  (*define orbit-env 'installable-comex? (lambda (c) (ignore c) nil))
+  (load-quietly '(t3_primops mipsconstants t) orbit-env)
+  (set (tc-syntax-table) (env-syntax-table t-implementation-env)))
+(*define user-env 'a64-init a64-init)
+
+;;; Compile the system and the linker (pmaxbuild.t's compile-sources,
+;;; without compiling the primops' code generators, which would put AArch64
+;;; code into this SPARC compiler).
+(*define user-env 'compile-system
 (lambda ()
-(orbit-a64-init 't3_primops)
-(set (table-entry *modules* 'bignum) '(osys risc_bignum))
-(load-quietly '(t3_primops mipsconstants t) orbit-env)
-(set (tc-syntax-table) (env-syntax-table t-implementation-env))))
+(a64-init)
+(define (comsys system)
+  (walk (lambda (file)
+	  (xcase (car file)
+            ((osys)
+	     (set (tc-syntax-table) (env-syntax-table t-implementation-env))
+	     (comfile file))
+	    ((t3_primops)
+	     (set (tc-syntax-table) primop-syntax-table)
+	     (bind ((write-support-file false))
+	       (comfile file)))))
+	(xcase system
+	  ((t) *t-system*))))
+(set (orbit-syntax-table) primop-syntax-table)
+(comfile '(t3_primops base))
+(set (orbit-syntax-table) (env-syntax-table t-implementation-env))
+(load '(osys a64_files) orbit-env)
+(comsys 't)
+(walk comfile '((link defs) (link linker) (link a64_link) (link lp_table)
+                (link suspend)
+                (tscheme scheme) (tscheme syntax) (tscheme system)
+                (tscheme runtime) (tscheme compiler)))))
+
+;;; Link the system without the compiler into the image FILE.o.
+(*define user-env 'link-system
+(lambda (file)
+(let ((link-env (make-locale orbit-env 'link-env)))
+  (load '(link defs) link-env)
+  (load '(link linker) link-env)
+  (load '(link a64_link) link-env)
+  (load '(t3_primops mipsconstants t) link-env)
+  (load '(osys a64_files) orbit-env)
+  (set (repl-results) nil)
+  (gc)
+  ((*value link-env 'link) *t-system* file))))

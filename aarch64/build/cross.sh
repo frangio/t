@@ -15,6 +15,8 @@ t_elf=$1 src=$2; shift 2
 work=$(dirname "$src")
 mkdir -p "$work/a64"
 cp "$here"/sources/comp/*/*.t "$here"/build/xa64.t "$here"/build/a64build.t "$work/a64/"
+cp "$here"/sources/sys/*.t "$src/sys/"
+cp "$here"/sources/link/*.t "$src/link/"
 cd "$work"
 s=$(basename "$src")
 export RISC=$s OSYS=$s/sys LINK=$s/link TSCHEME=$s/scheme \
