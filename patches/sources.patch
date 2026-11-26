@@ -1,36 +1,14 @@
 Changes to T 3.1's sources (risc_sources.tar.Z of February 1993, edit 18),
 applied before the build, so that T calls Linux's C interface, as the
 runtime provides it, instead of SunOS's:
-- unix_fault.t, gc_top.t: signals with rt_sigaction and rt_sigprocmask and
-  Linux's struct sigaction, instead of sigvec, sigblock and sigsetmask.
+- unix_fault.t: signals with rt_sigaction and Linux's struct sigaction
+  instead of sigvec, and sigblock and sigsetmask on top of rt_sigprocmask.
 - sparckernel.t: the interrupt dispatcher reads the interrupted registers
   from Linux's struct pt_regs, which the runtime's t_sigtramp passes,
   instead of a SunOS sigcontext; and no vadvise, SunOS's paging advice.
 - unix_port.t: getcwd instead of getwd, and $USER instead of getlogin.
 - unix_float.t: sscanf's C99 %lf for SunOS's %F.
 
-diff --git a/sys/gc_top.t b/sys/gc_top.t
-index 34ba858..aae4822 100644
---- a/sys/gc_top.t
-+++ b/sys/gc_top.t
-@@ -112,7 +112,7 @@
-        (system-global slink/area-frontier)))
- 
- (define (really-gc stack gc-frame)
--  (let* ((mask (unix-sigsetmask #b110011110001011000000000010))
-+  (let* ((mask (set-signal-mask #b110011110001011000000000010))
- 	 (z     *z?*)
- 	 (noise? (gc-noisily?)))
-     (set *z?* t)
-@@ -135,7 +135,7 @@
-     (set *z?* z)
-     (gc-done)
-     (if noise? (gc-write-line ";GC done"))
--    (unix-sigsetmask mask)
-+    (set-signal-mask mask)
-     (if *gc-problem?* (breakpoint 'really-gc t-implementation-env))))
- 
- (define (gc-flip)
 diff --git a/sys/sparckernel.t b/sys/sparckernel.t
 index 922feb3..ecfb1cb 100644
 --- a/sys/sparckernel.t
@@ -71,43 +49,36 @@ index 922feb3..ecfb1cb 100644
 -  (vadvise VA_NORM))
 +(define (advise-not-garbage-collecting) nil)
 diff --git a/sys/unix_fault.t b/sys/unix_fault.t
-index e5caeb6..56727d5 100644
+index e5caeb6..5082903 100644
 --- a/sys/unix_fault.t
 +++ b/sys/unix_fault.t
-@@ -93,44 +93,69 @@
+@@ -93,11 +93,17 @@
         ((get-handler self type)
          (vref handler-vector type)))))
  
-+(define-integrable (set-mask-bit mask n)
-+  (fixnum-logior mask (fixnum-ashl 1 (fx- n 1))))
-+
-+;;; A Linux/SPARC struct sigaction: handler, flags, restorer and a mask
-+;;; of two words, with SIGINT blocked in the handler. System calls that a
-+;;; signal interrupts restart, as they did with SunOS's sigvec.
-+
-+(define-constant %%SA_RESTART 2)
++;;; A Linux/SPARC struct sigaction: handler, flags (SA_RESTART, so that
++;;; system calls a signal interrupts restart, as with SunOS's sigvec),
++;;; restorer and a mask of two words, with SIGINT blocked in the handler.
 +
  (define set-signal
 -  (let ((sigvec-struct (make-bytev 12))
 -        (return-struct (make-bytev 12)))
--    (set (mref-integer sigvec-struct 8) 0)
++  (let ((sigvec-struct (make-bytev 20))
++        (return-struct (make-bytev 20)))
++    (set (mref-integer sigvec-struct 4) 2)
+     (set (mref-integer sigvec-struct 8) 0)
 -    (set (mref-integer sigvec-struct 4) %%SIGINT)   ; sigint disabled    
-+  (let ((action (make-bytev 20))
-+        (old-action (make-bytev 20)))
-+    (set (mref-integer action 4) %%SA_RESTART)
-+    (set (mref-integer action 8) 0)
-+    (set (mref-integer action 12) (set-mask-bit 0 %%SIGINT))
-+    (set (mref-integer action 16) 0)
++    (set (mref-integer sigvec-struct 12) %%SIGINT)   ; sigint disabled
++    (set (mref-integer sigvec-struct 16) 0)
      (lambda (type class)
--      (set (mref-integer sigvec-struct 0)
-+      (set (mref-integer action 0)
+       (set (mref-integer sigvec-struct 0)
             (xcase class
-              ((A) (system-global slink/interrupt-handler))
+@@ -105,11 +111,12 @@
               ((E) (system-global slink/interrupt-handler))
               ((D) 0)
               ((I) 1)))
 -      (unix-sigvec type sigvec-struct return-struct))))
-+      (unix-rt-sigaction type action old-action 8))))
++      (unix-rt-sigaction type sigvec-struct return-struct 8))))
  
 -(define-foreign unix-sigvec ("sigvec" (in rep/integer)
 -                                    (in rep/extend)
@@ -118,18 +89,17 @@ index e5caeb6..56727d5 100644
 +                                                (in rep/integer))
                  rep/integer)
  
--(define-integrable (set-mask-bit mask n)
--  (fixnum-logior mask (fixnum-ashl 1 (fx- n 1))))
-+;;; Change the signal mask as HOW says, Linux's SIG_BLOCK, SIG_UNBLOCK or
-+;;; SIG_SETMASK, with the signals in MASK; return the old mask.
+ (define-integrable (set-mask-bit mask n)
+@@ -127,10 +134,26 @@
+ (define (enable-signal sig)
+   (unix-sigsetmask (clear-mask-bit (unix-sigblock 0) sig)))
  
--(define-integrable (clear-mask-bit mask n)
--  (fixnum-logand (fixnum-lognot (fixnum-ashl 1 (fx- n 1))) mask))
-+(define-constant %%SIG_BLOCK 1)
-+(define-constant %%SIG_UNBLOCK 2)
-+(define-constant %%SIG_SETMASK 4)
+-(define-foreign unix-sigsetmask ("sigsetmask" (in rep/integer))
+-                rep/integer)
++;;; SunOS's sigblock and sigsetmask, with rt_sigprocmask's SIG_BLOCK (1)
++;;; and SIG_SETMASK (4): change the mask and return the old one.
 +
-+(define change-signal-mask
++(define unix-sigprocmask
 +  (let ((new-mask (make-bytev 8))
 +        (old-mask (make-bytev 8)))
 +    (set (mref-integer new-mask 4) 0)
@@ -137,23 +107,10 @@ index e5caeb6..56727d5 100644
 +      (set (mref-integer new-mask 0) mask)
 +      (unix-rt-sigprocmask how new-mask old-mask 8)
 +      (mref-integer old-mask 0))))
- 
- (define (disable-signal sig)
--  (unix-sigblock (set-mask-bit 0 sig)))
-+  (change-signal-mask %%SIG_BLOCK (set-mask-bit 0 sig)))
- 
- (define (enable-signals)
--  (unix-sigsetmask 0))                                     
-+  (change-signal-mask %%SIG_SETMASK 0))
- 
- (define (enable-signal sig)
--  (unix-sigsetmask (clear-mask-bit (unix-sigblock 0) sig)))
-+  (change-signal-mask %%SIG_UNBLOCK (set-mask-bit 0 sig)))
- 
--(define-foreign unix-sigsetmask ("sigsetmask" (in rep/integer))
--                rep/integer)
-+(define (set-signal-mask mask)
-+  (change-signal-mask %%SIG_SETMASK mask))
++
++(define (unix-sigblock mask) (unix-sigprocmask 1 mask))
++
++(define (unix-sigsetmask mask) (unix-sigprocmask 4 mask))
  
 -(define-foreign unix-sigblock ("sigblock" (in rep/integer))
 +(define-foreign unix-rt-sigprocmask ("rt_sigprocmask" (in rep/integer)
