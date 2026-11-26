@@ -1,17 +1,5 @@
-# NetBSD/sparc in qemu-system-sparc, for running SunOS programs in a build
-# through NetBSD's SunOS binary compatibility (COMPAT_SUNOS, in GENERIC).
-# Statically linked SunOS programs need no Sun files; NetBSD is fetched from
-# its CDN and boots with QEMU's own firmware. Its GENERIC kernel is as
-# released, with one module of ours, netbsd/sunos_brk, that makes SunOS
-# programs' break memory executable, as on SunOS. Only used to build: run's
-# output is what the commands write, and has no reference to NetBSD.
-#
-#   run { name; inputs; script; }
-#
-# is a derivation like runCommand's: it copies the directories in inputs
-# into /t on NetBSD and runs script (sh) there as root, with $out an empty
-# directory, /t/out, whose contents become the output. It fails if script
-# does.
+# Runs build scripts inside a NetBSD/sparc QEMU guest, used to execute
+# SunOS/SPARC binaries via NetBSD's COMPAT_SUNOS emulation.
 { pkgs }:
 let
   cd = pkgs.fetchurl {
@@ -22,9 +10,7 @@ let
     sha256 = "4a8985ecf7d21dad66c34c184d1535a9f901ee4ccc4d962c37558545b63b4636";
   };
 
-  # The kernel headers, from NetBSD's source, for building sunos_brk: the
-  # .h files in /usr/src/sys, for sparc only, with what bsd.kmodule.mk also
-  # uses, as sys and common.
+  # SPARC kernel headers needed to build the sunos_brk module during install.
   syssrc = pkgs.fetchurl {
     urls = [
       "https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/source/sets/syssrc.tgz"
@@ -41,21 +27,18 @@ let
     mv sys common $out
   '';
 
-  # The disk is SCSI target 0 (sd0) and the transfer disk target 1 (sd1).
   qemu =
     "qemu-system-sparc -M SS-5 -m 256 -nographic"
     + " -drive file=vm/disk.qcow2,format=qcow2,if=scsi,bus=0,unit=0"
     + " -drive file=vm/xfer.img,format=raw,if=scsi,bus=0,unit=1";
 
-  # The transfer disk: a tar file, with room for the output, which replaces
-  # it. NetBSD sees no label, so /dev/rsd1c is the whole disk.
+  # Host-guest I/O uses a raw, unlabeled second SCSI drive (sd1 / /dev/rsd1c)
+  # holding a tar archive, padded so the guest can write its output tar back.
   xfer = tar: ''
     cp ${tar} vm/xfer.img
     truncate -s +512M vm/xfer.img
   '';
 
-  # NetBSD installed on a disk, by netbsd/install.exp, which answers the
-  # installer's questions and runs netbsd/install.sh.
   disk =
     pkgs.runCommand "netbsd-11.1-sparc-disk"
       {
@@ -80,9 +63,10 @@ in
 {
   inherit disk;
 
-  # The disk's rc.local runs the job at boot: it runs .run.sh from the
-  # transfer disk, writes /t/out and .status, the exit status, back to it,
-  # and powers off, which makes QEMU exit. The console is the build log.
+  # Unpacks `inputs` into /t in an ephemeral VM, runs `script` with $out=/t/out,
+  # and copies $out into the Nix store. The base image's /etc/rc.local (see
+  # netbsd/install.sh) runs /t/.run.sh at boot, tars /t/out and .status back to
+  # sd1, and halts.
   run =
     {
       name,
