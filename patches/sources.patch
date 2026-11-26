@@ -1,16 +1,15 @@
 Changes to T 3.1's sources (risc_sources.tar.Z of February 1993, edit 18),
-applied before the build, so that T calls Linux's C interface, as the
-runtime provides it, instead of SunOS's:
+applied before the build, for what the runtime cannot give T in SunOS's
+form:
 - unix_fault.t: signals with rt_sigaction and Linux's struct sigaction
   instead of sigvec, and sigblock and sigsetmask on top of rt_sigprocmask.
 - sparckernel.t: the interrupt dispatcher reads the interrupted registers
   from Linux's struct pt_regs, which the runtime's t_sigtramp passes,
-  instead of a SunOS sigcontext; and no vadvise, SunOS's paging advice.
-- unix_port.t: getcwd instead of getwd, and $USER instead of getlogin.
+  instead of a SunOS sigcontext.
 - unix_float.t: sscanf's C99 %lf for SunOS's %F.
 
 diff --git a/sys/sparckernel.t b/sys/sparckernel.t
-index 922feb3..ecfb1cb 100644
+index 922feb3..7f886a6 100644
 --- a/sys/sparckernel.t
 +++ b/sys/sparckernel.t
 @@ -140,15 +140,15 @@
@@ -32,22 +31,6 @@ index 922feb3..ecfb1cb 100644
      (load l (d@r %o1 (* 4 15)) %o2)	;saved crit-reg (i7)
      (mask ($ 1) %o2 %o5)	; is this the second one?                
      (j= %o5 zero %set-interrupt-flag) ; if not, defer interrupt
-@@ -331,13 +331,6 @@ flush-test
-       float)))
- 
- 
--(define-foreign vadvise ("vadvise" (in rep/integer)) ignore)
-+(define (advise-garbage-collecting) nil)
- 
--(define-constant VA_NORM 0)
--(define-constant VA_ANOM 1)
--
--(define (advise-garbage-collecting)
--  (vadvise VA_ANOM))
--
--(define (advise-not-garbage-collecting)
--  (vadvise VA_NORM))
-+(define (advise-not-garbage-collecting) nil)
 diff --git a/sys/unix_fault.t b/sys/unix_fault.t
 index e5caeb6..5082903 100644
 --- a/sys/unix_fault.t
@@ -133,42 +116,3 @@ index 2f1e54c..9c33c0e 100644
      (release-string-buffer b)
      n))
  
-diff --git a/sys/unix_port.t b/sys/unix_port.t
-index 73e579c..76b4cc2 100644
---- a/sys/unix_port.t
-+++ b/sys/unix_port.t
-@@ -200,9 +200,9 @@
- (define working-directory
-   (object (lambda ()
- 		  (let* ((buf (make-string 1024))
--			 (val (unix-getwd buf)))
-+			 (val (unix-getcwd buf 1024)))
- 			(cond ((fx= 0 val)
--			       (error "~a" buf))
-+			       (local-os-error val))
- 			      (else
- 			       (set (string-length buf)
- 				    (string-posq #\null buf))
-@@ -222,7 +222,7 @@
- (define-integrable (unix-chdir dirname)
-   (r-unix-chdir (string->asciz! (copy-string dirname))))
- 
--(define-foreign unix-getwd ("getwd" (in rep/string))
-+(define-foreign unix-getcwd ("getcwd" (in rep/string) (in rep/integer))
-                 rep/integer)
- 
- (define (home-directory)
-@@ -258,12 +258,7 @@
- 
- ;;; Returns the login name as a string.
- (define (user-name)
--  (let ((val (unix-getlogin)))
--    (cond ((fx= val 0) nil)
--          (else (asciz->string val)))))
--
--(define-foreign unix-getlogin ("getlogin")
--                rep/pointer)
-+  (or (unix-getenv "USER") nil))
- 
- (define-foreign r-unix-system
-   (system (in rep/string command))

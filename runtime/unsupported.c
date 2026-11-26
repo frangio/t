@@ -30,6 +30,14 @@ int loadhelp(const char *obj, const char *reloc, const char *tmp, const char *li
 	return 1;
 }
 
+/* vadvise(2) advises SunOS's pager how the program will touch memory, as
+ * T does around garbage collections. */
+int vadvise(int advice)
+{
+	(void)advice;
+	return 0;
+}
+
 /*
  * system(3) runs a shell command; there is no SPARC shell to run. A null
  * command asks whether there is a shell.

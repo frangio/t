@@ -114,9 +114,20 @@ int ioctl(int fd, const unsigned long *request, void *arg)
 	return SYSCALL(LINUX_ioctl, fd, *request, arg);
 }
 
-char *getcwd(char *buf, size_t size)
+/*
+ * getwd(3): the current directory into buf, which holds MAXPATHLEN (1024)
+ * bytes. On failure buf gets a message and the result is NULL.
+ */
+char *getwd(char *buf)
 {
-	return SYSCALL(LINUX_getcwd, buf, size, 0) < 0 ? NULL : buf;
+	extern const char *const sys_errlist[];
+
+	if (SYSCALL(LINUX_getcwd, buf, 1024, 0) < 0) {
+		strcpy(buf, "getwd: ");
+		strncat(buf, sys_errlist[errno], 1024 - 8);
+		return NULL;
+	}
+	return buf;
 }
 
 pid_t getpid(void)
