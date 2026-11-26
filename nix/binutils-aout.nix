@@ -18,7 +18,7 @@ pkgs.stdenv.mkDerivation {
     "--disable-plugins"
   ];
 
-  env.NIX_CFLAGS_COMPILE = "-fcommon -std=gnu11 -w";
+  enableParallelBuilding = true;
 
   buildFlags = [ "all-binutils" ];
   makeFlags = [ "MAKEINFO=true" ];
