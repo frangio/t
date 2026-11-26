@@ -1,0 +1,12 @@
+(herald xa64)
+;;; Turn the SPARC-hosted orbit-env into an AArch64 cross compiler.
+(let ((oenv orbit-env))
+  (*define oenv '*endian* 'little)
+  (load '(build orbit_files) oenv)
+  (load '(a64 a64fix) oenv)
+  (load-quietly '(t3_primops mipsconstants) oenv)
+  (walk (lambda (f) (load f oenv)) (*value oenv '*back-end-files*))
+  (walk (lambda (f) (load f oenv))
+        '((a64 a64bookkeep) (a64 a64gen) (back_end riscgen)
+          (back_end risclocgen) (back_end riscarithgen) (a64 a64emit)
+          (assembler riscas) (a64 a64as) (a64 a64is) (a64 a64lap))))
