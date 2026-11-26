@@ -9,6 +9,7 @@
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
       sparc = import ./nix/sparc.nix { inherit pkgs; };
+      binutils-aout = import ./nix/binutils-aout.nix { inherit pkgs; };
 
       # The last T 3.1 distribution, of February 1993, from Kranz's FTP area
       # at MIT as mirrored on the MIT CSAIL web server, or the Internet
@@ -97,10 +98,10 @@
 
           src = pkgs.lib.fileset.toSource {
             root = ./.;
-            fileset = pkgs.lib.fileset.unions [ ./Makefile ./runtime ./tools/omagic.py ];
+            fileset = pkgs.lib.fileset.unions [ ./Makefile ./runtime ];
           };
 
-          nativeBuildInputs = [ pkgs.python3 ];
+          nativeBuildInputs = [ binutils-aout ];
 
           # Only used to build.
           disallowedRequisites = [ sparc-tar st t-system ];

@@ -1,8 +1,10 @@
 /*
  * Memory layout of t.elf.
  *
- * The T image (section .xt, from the image.S that tools/omagic.py
- * generates) goes at 0x2000, where SunOS loaded every SPARC ZMAGIC file.
+ * The T image (sections .xt.text and .xt.data, from the image.o that
+ * objcopy makes, see Makefile) goes at 0x2000, where SunOS loaded every
+ * SPARC ZMAGIC file. Its data must follow its text directly, as in the
+ * a.out object: references into the data are offsets from the text.
  * The runtime follows, and the heap (sbrk) starts after the runtime, as it
  * did on SunOS.
  */
@@ -17,7 +19,13 @@ PHDRS
 
 SECTIONS
 {
-	.xt 0x2000 : { KEEP(*(.xt)) } :xt
+	.xt 0x2000 : {
+		KEEP(*(.xt.text))
+		xt_text_end = .;
+		KEEP(*(.xt.data))
+	} :xt
+	/* .xt.data is 8-byte aligned: anything else would pad it away. */
+	ASSERT(xt_text_end % 8 == 0, "T image data does not follow its text")
 
 	. = ALIGN(0x1000);
 	.text : { *(.text .text.*) } :text

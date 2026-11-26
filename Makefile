@@ -27,11 +27,16 @@ OBJS = $(addprefix build/,$(addsuffix .o,$(basename $(SRCS)) $(YALE) image))
 build/t.elf: $(OBJS) runtime/t.ld
 	$(LD) $(LDFLAGS) -o $@ $(OBJS) $(LIBS)
 
-build/image.bin build/image.S &: $(T_IMAGE) tools/omagic.py | build
-	python3 -I tools/omagic.py $< build/image.bin build/image.S
-
-build/image.o: build/image.S build/image.bin
-	$(CC) -c -o $@ $<
+# The T image, a SunOS a.out object (OMAGIC) as T's linker and suspender
+# write it, as an ELF object, by binutils 2.30's objcopy (nix/binutils-aout.nix):
+# C names without SunOS's leading _; of the image's own symbols, only the two
+# that sparc_start_t.s jumps to stay global (T's linker also exports its
+# procedures, such as nlistone, which the runtime defines too); and text and
+# data renamed so that t.ld keeps them together at 0x2000.
+build/image.o: $(T_IMAGE) | build
+	aout-objcopy -I a.out-sunos-big -O elf32-sparc --remove-leading-char \
+	  -G big_bang -G interrupt_dispatcher \
+	  --rename-section .text=.xt.text --rename-section .data=.xt.data $< $@
 
 build/%.c: $(SPARC_TAR) | build
 	gzip -dc $< | tar -xOf - $*.c > $@
