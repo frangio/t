@@ -1,5 +1,7 @@
 # A T compiler that happens to run on SunOS: a prebuilt SunOS binary of T,
-# such as Yale's st or xt, run unmodified on SunOS in QEMU (sunos.nix).
+# such as Yale's st or xt, run unmodified in QEMU, on SunOS (sunos.nix) or,
+# if the binary is statically linked, on NetBSD (netbsd.nix): sunos is
+# either one.
 #
 #   run { name; inputs ? []; forms; heap ? 16000000; env ? {}; install ? ""; }
 #

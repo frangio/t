@@ -30,13 +30,17 @@
       sparc-tar = t31-file "sparc.tar.Z";
       sources-tar = t31-file "risc_sources.tar.Z";
 
-      # SunOS in QEMU, and T's SPARC binary st, unmodified, running on it.
+      # T's SPARC binary st, unmodified, running on NetBSD/sparc in QEMU
+      # through NetBSD's SunOS binary compatibility. sunos.nix runs SunOS
+      # itself, from Sun's CD, instead.
       sunos = import ./nix/sunos.nix { inherit pkgs; };
+      netbsd = import ./nix/netbsd.nix { inherit pkgs; };
       st = pkgs.runCommand "st-3.1" { } ''
         gzip -dc ${sparc-tar} | tar -xOf - st > $out
       '';
       t-sunos = import ./nix/t-sunos.nix {
-        inherit pkgs sunos;
+        inherit pkgs;
+        sunos = netbsd;
         t = st;
       };
 
@@ -67,7 +71,7 @@
         patch -d $out/sources -p1 < ${./patches/sources.patch}
       '';
 
-      # Steps 1 to 5 of sparcbuild.t, run by st on SunOS: compile the
+      # Steps 1 to 5 of sparcbuild.t, run by st on NetBSD: compile the
       # compiler's support files, then the system and Orbit, then link the
       # system without the compiler into tsystem/new.o, a T image.
       t-system = t-sunos.run {
@@ -230,9 +234,10 @@
         default = t;
       };
 
-      # Running T programs on SunOS, in a build: t-sunos.run (nix/t-sunos.nix)
-      # and the more general sunos.run (nix/sunos.nix).
-      legacyPackages.${system} = { inherit sunos t-sunos; };
+      # Running SunOS programs in a build: T programs with t-sunos.run
+      # (nix/t-sunos.nix), others with netbsd.run (nix/netbsd.nix) or, on
+      # SunOS itself, sunos.run (nix/sunos.nix).
+      legacyPackages.${system} = { inherit sunos netbsd t-sunos; };
 
       checks.${system} = {
         repl = pkgs.runCommand "t-test-repl" { } ''
@@ -249,7 +254,7 @@
       # The environment t.elf builds in, for `make` and `make check`, with
       # cargo for the emulator and a native C compiler to link it.
       devShells.${system}.default = t-elf.overrideAttrs (old: {
-        # Without the T image, whose build runs SunOS: pass T_IMAGE to make.
+        # Without the T image, whose build runs NetBSD: pass T_IMAGE to make.
         env = removeAttrs old.env [ "T_IMAGE" ];
         nativeBuildInputs = old.nativeBuildInputs ++ [
           pkgs.qemu-user
