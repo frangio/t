@@ -1,9 +1,14 @@
-# T compiled from its sources by Yale's SPARC binary (st) on SunOS 4.1.4 in
-# qemu-system-sparc: the compiled sources and new.o, the T system without
-# its compiler as a T image. SunOS, its PROM and st are used only to build;
-# nothing from them is in the output, which is what T's compiler and linker
-# write.
-{ pkgs, sparc-tar, sources-tar }:
+# SunOS 4.1.4 in qemu-system-sparc, for running SunOS programs in a build.
+# SunOS and its PROM are fetched from archives and only used to build: run's
+# output is what the commands write, and has no reference to SunOS.
+#
+#   run { name; inputs; script; }
+#
+# is a derivation like runCommand's: it copies the directories in inputs
+# into /t on SunOS and runs script (sh) there as root, with $out an empty
+# directory, /t/out, whose contents become the output. It fails if script
+# does.
+{ pkgs }:
 let
   # Solaris 1.1.2 (SunOS 4.1.4) for SPARC, as archived by the Internet Archive.
   cd = pkgs.fetchurl {
@@ -48,29 +53,32 @@ let
     install -Dm644 vm/disk.qcow2 $out/disk.qcow2
   '';
 in
-vm "t-system-3.1" ''
-  qemu-img create -q -f qcow2 -b ${disk}/disk.qcow2 -F qcow2 vm/disk.qcow2
+{
+  inherit disk;
 
-  mkdir -p in/sources
-  gzip -dc ${sources-tar} | tar -xf - -C in/sources
-  chmod -R u+w in
-  # Only the sources: the distribution also has them compiled.
-  find in/sources -type f ! -name '*.t' -delete
-  patch -d in/sources -p1 < ${../patches/sources.patch}
-  mkdir in/tsystem
-  gzip -dc ${sparc-tar} | tar -xOf - st > in/tsystem/xt
-  chmod +x in/tsystem/xt
-  cp ${../sunos/build.sh} in/build.sh
-  tar --format=v7 -cf in.tar -C in sources tsystem build.sh
-  python3 -I ${../sunos/xfer.py} write vm/xfer.img in.tar
+  run =
+    {
+      name,
+      inputs,
+      script,
+    }:
+    vm name ''
+      qemu-img create -q -f qcow2 -b ${disk}/disk.qcow2 -F qcow2 vm/disk.qcow2
 
-  python3 -I ${../sunos/vm.py} run vm \
-    'mkdir /t && cd /t && tar xf /dev/rsd1a' \
-    'sh build.sh' \
-    'tar cf /dev/rsd1a sources tsystem/new.o build.log'
+      mkdir in
+      ${pkgs.lib.concatMapStrings (dir: "cp -r ${dir}/. in\n") inputs}
+      chmod -R u+w in
+      cp ${pkgs.writeText "${name}.sh" ("out=/t/out\nexport out\nmkdir $out\n" + script)} in/.run.sh
+      (cd in && tar --format=v7 -cf ../in.tar $(ls -A))
+      python3 -I ${../sunos/xfer.py} write vm/xfer.img in.tar
 
-  python3 -I ${../sunos/xfer.py} read vm/xfer.img out.tar
-  mkdir $out
-  tar -xf out.tar -C $out sources build.log
-  tar -xf out.tar -C $out --strip-components=1 tsystem/new.o
-''
+      python3 -I ${../sunos/vm.py} run vm \
+        'mkdir /t && cd /t && tar xf /dev/rsd1a' \
+        'sh .run.sh' \
+        'cd /t/out && tar cf /dev/rsd1a .'
+
+      python3 -I ${../sunos/xfer.py} read vm/xfer.img out.tar
+      mkdir $out
+      tar -xf out.tar -C $out
+    '';
+}

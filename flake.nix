@@ -29,9 +29,63 @@
       sparc-tar = t31-file "sparc.tar.Z";
       sources-tar = t31-file "risc_sources.tar.Z";
 
-      # T compiled from the sources on SunOS in QEMU: the compiled sources,
-      # and new.o, the system without the compiler as a T image.
-      t-system = import ./nix/sunos.nix { inherit pkgs sparc-tar sources-tar; };
+      # SunOS in QEMU, and T's SPARC binary st, unmodified, running on it.
+      sunos = import ./nix/sunos.nix { inherit pkgs; };
+      st = pkgs.runCommand "st-3.1" { } ''
+        gzip -dc ${sparc-tar} | tar -xOf - st > $out
+      '';
+      t-sunos = import ./nix/t-sunos.nix {
+        inherit pkgs sunos;
+        t = st;
+      };
+
+      # Where sources/comp/build/sparcbuild.t finds the sources and puts the
+      # system.
+      sparcbuild-env = {
+        RISC = "sources";
+        OSYS = "sources/sys";
+        LINK = "sources/link";
+        TSCHEME = "sources/scheme";
+        FRONT_END = "sources/comp/front_end";
+        ORBIT_TOP = "sources/comp/top";
+        TOP = "sources/comp/top";
+        BACK_END = "sources/comp/back_end";
+        T3_PRIMOPS = "sources/comp/primops";
+        ASSEMBLER = "sources/comp/assembler";
+        BUILD = "sources/comp/build";
+        TSYSTEM = "tsystem";
+      };
+
+      # The sources, patched for Linux, and tsystem, where the system goes.
+      t-sources = pkgs.runCommand "t-sources-3.1" { } ''
+        mkdir -p $out/sources $out/tsystem
+        gzip -dc ${sources-tar} | tar -xf - -C $out/sources
+        chmod -R u+w $out
+        # Only the sources: the distribution also has them compiled.
+        find $out/sources -type f ! -name '*.t' -delete
+        patch -d $out/sources -p1 < ${./patches/sources.patch}
+      '';
+
+      # Steps 1 to 5 of sparcbuild.t, run by st on SunOS: compile the
+      # compiler's support files, then the system and Orbit, then link the
+      # system without the compiler into tsystem/new.o, a T image.
+      t-system = t-sunos.run {
+        name = "t-system-3.1";
+        inputs = [ t-sources ];
+        env = sparcbuild-env;
+        heap = 24000000;
+        forms = [
+          "(load '(build sparcbuild) orbit-env) (compile-support)"
+          "(load '(build sparcbuild) orbit-env) (compile-sources) (link-t '(tsystem new))"
+        ];
+        # The sources compiled, each file next to its source, as t-image loads
+        # them.
+        install = ''
+          cp -r sources $out
+          mkdir $out/tsystem
+          cp tsystem/new.o $out/tsystem
+        '';
+      };
 
       # An executable: a T image linked with the runtime, built with the
       # SPARC package set.
@@ -49,7 +103,7 @@
           nativeBuildInputs = [ pkgs.python3 ];
 
           # Only used to build.
-          disallowedRequisites = [ sparc-tar t-system ];
+          disallowedRequisites = [ sparc-tar st t-system ];
 
           env = {
             T_IMAGE = image;
@@ -67,15 +121,11 @@
 
       # The rest of sources/comp/build/sparcbuild.t: the system without the
       # compiler loads the compiled Orbit and suspends itself as the T image.
-      t-new = link-t "t-new" "${t-system}/new.o";
-      t-image = pkgs.runCommand "t-image-3.1" { } ''
+      t-new = link-t "t-new" "${t-system}/tsystem/new.o";
+      t-image = pkgs.runCommand "t-image-3.1" sparcbuild-env ''
         cp -r ${t-system}/sources sources
         chmod -R u+w sources
         mkdir tsystem
-        export RISC=sources OSYS=sources/sys LINK=sources/link TSCHEME=sources/scheme \
-          FRONT_END=sources/comp/front_end ORBIT_TOP=sources/comp/top TOP=sources/comp/top \
-          BACK_END=sources/comp/back_end T3_PRIMOPS=sources/comp/primops \
-          ASSEMBLER=sources/comp/assembler BUILD=sources/comp/build TSYSTEM=tsystem
         # From a relative path: the image records the path T started from.
         cp ${t-new}/t.elf new
         echo "((*value t-implementation-env 'load-and-suspend-system) '(tsystem t) t) (exit)" |
@@ -178,6 +228,10 @@
         inherit t-system t-new t-image t-elf t emulator web-wasm web;
         default = t;
       };
+
+      # Running T programs on SunOS, in a build: t-sunos.run (nix/t-sunos.nix)
+      # and the more general sunos.run (nix/sunos.nix).
+      legacyPackages.${system} = { inherit sunos t-sunos; };
 
       checks.${system} = {
         repl = pkgs.runCommand "t-test-repl" { } ''
