@@ -1,0 +1,40 @@
+# Install NetBSD/sparc: boot the CD (vm/cd.iso) in QEMU, answer the
+# installer's questions, and run install.sh from the tar file on the
+# transfer disk (vm/xfer.img). QEMU's own firmware boots NetBSD.
+#
+#   expect -f install.exp
+
+set timeout 600
+# The disk is SCSI target 0 (sd0), the transfer disk target 1 (sd1) and the
+# CD target 2 (cd0).
+spawn qemu-system-sparc -M SS-5 -m 256 -nographic \
+    -drive file=vm/disk.qcow2,format=qcow2,if=scsi,bus=0,unit=0 \
+    -drive file=vm/xfer.img,format=raw,if=scsi,bus=0,unit=1 \
+    -drive file=vm/cd.iso,format=raw,if=scsi,bus=0,unit=2,media=cdrom,readonly=on \
+    -boot d
+
+proc answer {prompt reply} {
+    expect {
+        -exact $prompt { send "$reply\r" }
+        timeout { puts "\ntimed out waiting for: $prompt"; exit 1 }
+        eof { puts "\nQEMU exited before: $prompt"; exit 1 }
+    }
+}
+
+# The CD's kernel loads the rest of the installer from the CD.
+answer "utilities from:" 1
+answer "CD-ROM device to use" ""
+answer "Path to instfs.tgz" ""
+answer "Terminal type?" ""
+answer "(S)hell?" S
+# The quotes keep the shell's echo of the command from matching.
+answer "# " {cd /tmp && tar xf /dev/rsd1c install.sh && sh install.sh && echo INSTALL""ED; halt -p}
+
+set timeout 3600
+expect {
+    -exact "INSTALLED" {}
+    timeout { puts "\ntimed out installing"; exit 1 }
+    eof { puts "\ninstall.sh failed"; exit 1 }
+}
+# halt -p makes QEMU exit.
+expect eof
