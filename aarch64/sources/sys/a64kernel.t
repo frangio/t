@@ -1,4 +1,4 @@
-(herald a64kernel)
+(herald a64kernel (env tsys))
 
 ;;; Copyright (c) 1985 Yale University
 ;;;     Authors: N Adams, R Kelsey, D Kranz, J Philbin, J Rees.

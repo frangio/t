@@ -227,7 +227,8 @@
     (emit risc/store 'l sp (reg-offset nil-reg slink/saved-sp))
     (emit risc/store 'l ssp (reg-offset nil-reg slink/saved-ssp))
     (emit risc/store 'l crit-reg (reg-offset nil-reg slink/saved-crit))
-    (let* ((rep-list (map cadr (leaf-value rep-list)))
+    ;; The reps come last argument first.
+    (let* ((rep-list (reverse (map cadr (leaf-value rep-list))))
 	   (replen (length rep-list))
 	   (bump-bytes (fx* 16 (fx/ (fx+ (fx* 8 (max 0 (fx- replen 8))) 23) 16))))
       (if (fx> replen (fx+ *argument-registers* 8))

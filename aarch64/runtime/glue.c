@@ -36,13 +36,26 @@
 #define STACK_SIZE (8 * 1024 * 1024)
 #define STRINGS_SIZE (1024 * 1024)
 
-_Noreturn void start_t(void *heap1, void *heap2, long heap_size, long argc, char **argv,
+_Noreturn void start_t(void *heap1, void *heap2, long heap_size, long argc, uint32_t *argv,
 		       long debug, void *stack);
 void interrupt_handler(long sig, long code, void *regs);
 
 extern char **environ;
 
-/* Copy the strings of V, which ends with NULL, to *P, and return the copy. */
+/* Take SIZE bytes, aligned to 8, from the space from *P to END. */
+static void *take(char **p, char *end, size_t size)
+{
+	char *q = (char *)(((uintptr_t)*p + 7) & ~(uintptr_t)7);
+
+	if (q + size > end) {
+		fprintf(stderr, "T: arguments and environment too large\n");
+		exit(1);
+	}
+	*p = q + size;
+	return q;
+}
+
+/* Copy V, which ends with NULL, and its strings, from *P to END. */
 static char **copy_strings(char **v, char **p, char *end)
 {
 	size_t n = 0;
@@ -50,16 +63,10 @@ static char **copy_strings(char **v, char **p, char *end)
 
 	while (v[n] != NULL)
 		n++;
-	copy = (char **)*p;
-	*p += (n + 1) * sizeof *copy;
+	copy = take(p, end, (n + 1) * sizeof *copy);
 	for (size_t i = 0; i < n; i++) {
 		size_t len = strlen(v[i]) + 1;
-		if (*p + len > end) {
-			fprintf(stderr, "T: arguments and environment too large\n");
-			exit(1);
-		}
-		copy[i] = memcpy(*p, v[i], len);
-		*p += len;
+		copy[i] = memcpy(take(p, end, len), v[i], len);
 	}
 	copy[n] = NULL;
 	return copy;
@@ -69,7 +76,8 @@ int main(int argc, char **argv)
 {
 	long heap_size = DEFAULT_HEAP_SIZE, total;
 	int debug = 0;
-	char *low, *strings, **low_argv;
+	char *low, *strings;
+	uint32_t *low_argv;
 
 	for (char **av = argv + 1; *av != NULL; av++) {
 		if (!strcmp(*av, "-h") || !strcmp(*av, "-heap")) {
@@ -97,9 +105,14 @@ int main(int argc, char **argv)
 
 	strings = low + STACK_SIZE;
 	{
-		char *p = strings;
-		low_argv = copy_strings(argv, &p, strings + STRINGS_SIZE);
-		environ = copy_strings(environ, &p, strings + STRINGS_SIZE);
+		char *p = strings, *end = strings + STRINGS_SIZE, **v;
+
+		v = copy_strings(argv, &p, end);
+		environ = copy_strings(environ, &p, end);
+		/* T reads argv as 32-bit pointers. */
+		low_argv = take(&p, end, (argc + 1) * sizeof *low_argv);
+		for (int i = 0; i <= argc; i++)
+			low_argv[i] = (uint32_t)(uintptr_t)v[i];
 	}
 
 	/* T also writes to file descriptor 1 directly; keep printf in step. */
