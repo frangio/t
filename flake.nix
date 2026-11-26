@@ -31,16 +31,13 @@
       sources-tar = t31-file "risc_sources.tar.Z";
 
       # T's SPARC binary st, unmodified, running on NetBSD/sparc in QEMU
-      # through NetBSD's SunOS binary compatibility. sunos.nix runs SunOS
-      # itself, from Sun's CD, instead.
-      sunos = import ./nix/sunos.nix { inherit pkgs; };
+      # through NetBSD's SunOS binary compatibility.
       netbsd = import ./nix/netbsd.nix { inherit pkgs; };
       st = pkgs.runCommand "st-3.1" { } ''
         gzip -dc ${sparc-tar} | tar -xOf - st > $out
       '';
       t-sunos = import ./nix/t-sunos.nix {
-        inherit pkgs;
-        sunos = netbsd;
+        inherit pkgs netbsd;
         t = st;
       };
 
@@ -235,9 +232,8 @@
       };
 
       # Running SunOS programs in a build: T programs with t-sunos.run
-      # (nix/t-sunos.nix), others with netbsd.run (nix/netbsd.nix) or, on
-      # SunOS itself, sunos.run (nix/sunos.nix).
-      legacyPackages.${system} = { inherit sunos netbsd t-sunos; };
+      # (nix/t-sunos.nix), others with netbsd.run (nix/netbsd.nix).
+      legacyPackages.${system} = { inherit netbsd t-sunos; };
 
       checks.${system} = {
         repl = pkgs.runCommand "t-test-repl" { } ''

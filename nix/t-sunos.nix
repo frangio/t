@@ -1,7 +1,6 @@
-# A T compiler that happens to run on SunOS: a prebuilt SunOS binary of T,
-# such as Yale's st or xt, run unmodified in QEMU, on SunOS (sunos.nix) or,
-# if the binary is statically linked, on NetBSD (netbsd.nix): sunos is
-# either one.
+# A T compiler that happens to run on SunOS: a prebuilt, statically linked
+# SunOS binary of T, such as Yale's st, run unmodified on NetBSD in QEMU
+# (netbsd.nix).
 #
 #   run { name; inputs ? []; forms; heap ? 16000000; env ? {}; install ? ""; }
 #
@@ -13,7 +12,7 @@
 # output. It fails if T fails or reports an error.
 {
   pkgs,
-  sunos,
+  netbsd,
   t,
 }:
 let
@@ -32,7 +31,7 @@ in
       env ? { },
       install ? "",
     }:
-    sunos.run {
+    netbsd.run {
       inherit name;
       inputs = [ bin ] ++ inputs;
       script = ''

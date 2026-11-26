@@ -8,10 +8,10 @@
 #
 #   run { name; inputs; script; }
 #
-# is a derivation like runCommand's, and like sunos.nix's run: it copies the
-# directories in inputs into /t on NetBSD and runs script (sh) there as
-# root, with $out an empty directory, /t/out, whose contents become the
-# output. It fails if script does.
+# is a derivation like runCommand's: it copies the directories in inputs
+# into /t on NetBSD and runs script (sh) there as root, with $out an empty
+# directory, /t/out, whose contents become the output. It fails if script
+# does.
 { pkgs }:
 let
   cd = pkgs.fetchurl {
