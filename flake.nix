@@ -8,8 +8,8 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
-      netbsd = import ./nix/netbsd.nix { inherit pkgs; };
-      t-build = import ./nix/t.nix { inherit pkgs netbsd; };
+      netbsd = import ./bootstrap/netbsd { inherit pkgs; };
+      t-build = import ./bootstrap { inherit pkgs netbsd; };
       inherit (t-build)
         t-sunos
         t-system

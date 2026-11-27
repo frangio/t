@@ -51,12 +51,12 @@ let
         mkdir vm in
         ln -s ${cd} vm/cd.iso
         qemu-img create -q -f qcow2 vm/disk.qcow2 1G
-        cp ${../netbsd/install.sh} in/install.sh
-        cp -r ${../netbsd/sunos_brk} in/sunos_brk
+        cp ${./install.sh} in/install.sh
+        cp -r ${./sunos_brk} in/sunos_brk
         cp -r ${headers}/* in
         (cd in && tar --format=ustar --owner=0 --group=0 --mode=u+w --mtime=@$SOURCE_DATE_EPOCH -cf ../in.tar *)
         ${xfer "in.tar"}
-        expect -f ${../netbsd/install.exp}
+        expect -f ${./install.exp}
         install -Dm644 vm/disk.qcow2 $out/disk.qcow2
       '';
 in
@@ -65,7 +65,7 @@ in
 
   # Unpacks `inputs` into /t in an ephemeral VM, runs `script` with $out=/t/out,
   # and copies $out into the Nix store. The base image's /etc/rc.local (see
-  # netbsd/install.sh) runs /t/.run.sh at boot, tars /t/out and .status back to
+  # install.sh) runs /t/.run.sh at boot, tars /t/out and .status back to
   # sd1, and halts.
   run =
     {

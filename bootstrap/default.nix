@@ -35,7 +35,7 @@ let
     chmod -R u+w $out
     # Strip precompiled objects shipped in the archive so everything builds from source.
     find $out/sources -type f ! -name '*.t' -delete
-    patch -d $out/sources -p1 < ${../patches/sources.patch}
+    patch -d $out/sources -p1 < ${./sources.patch}
   '';
 
   # Logical directory mappings expected by sparcbuild.t.
