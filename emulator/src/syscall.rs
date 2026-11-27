@@ -55,38 +55,33 @@ pub struct Stat {
 /// How [`Host::open`] opens a file, decoded from Linux/SPARC's open flags.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OpenFlags {
-    /// Whether the file descriptor may be read, and written.
+    /// Whether the file descriptor may be read, and written. Neither is
+    /// access mode 3, which Linux allows for ioctl.
     pub read: bool,
     pub write: bool,
-    /// Writes go to the end of the file. Only with write.
+    /// Writes go to the end of the file.
     pub append: bool,
     /// A missing file is created.
     pub create: bool,
     /// An existing file is an error, EEXIST. Only with create.
     pub exclusive: bool,
-    /// An existing file is emptied. Only with write.
+    /// An existing file is emptied, even if opened only for reading.
     pub truncate: bool,
 }
 
 impl OpenFlags {
-    /// Decodes the access mode, O_RDONLY 0, O_WRONLY 1 or O_RDWR 2, and
+    /// Decodes the access mode, O_RDONLY 0, O_WRONLY 1, O_RDWR 2 or 3, and
     /// O_APPEND 0x8, O_CREAT 0x200, O_TRUNC 0x400 and O_EXCL 0x800.
-    fn decode(flags: u32) -> Result<OpenFlags, Errno> {
-        let (read, write) = match flags & 3 {
-            0 => (true, false),
-            1 => (false, true),
-            2 => (true, true),
-            _ => return Err(EINVAL),
-        };
+    fn decode(flags: u32) -> OpenFlags {
         let create = flags & 0x200 != 0;
-        Ok(OpenFlags {
-            read,
-            write,
-            append: write && flags & 0x8 != 0,
+        OpenFlags {
+            read: flags & 3 == 0 || flags & 3 == 2,
+            write: flags & 3 == 1 || flags & 3 == 2,
+            append: flags & 0x8 != 0,
             create,
             exclusive: create && flags & 0x800 != 0,
-            truncate: write && flags & 0x400 != 0,
-        })
+            truncate: flags & 0x400 != 0,
+        }
     }
 }
 
@@ -99,6 +94,10 @@ pub trait Host {
     /// signal's handler without SA_RESTART runs first; other errors,
     /// including EAGAIN, are the program's.
     fn read(&mut self, fd: u32, buf: &mut [u8]) -> Result<Option<usize>, Errno>;
+    /// Called before each read with the [`Host::clock`] time at which
+    /// ITIMER_REAL expires, if it is set. A read that would wait past it
+    /// should return EINTR then, or None, so that SIGALRM interrupts it.
+    fn set_alarm(&mut self, _deadline: Option<u64>) {}
     fn write(&mut self, fd: u32, data: &[u8]) -> Result<usize, Errno>;
     fn open(&mut self, path: &[u8], flags: OpenFlags, mode: u32) -> Result<u32, Errno>;
     fn close(&mut self, fd: u32) -> Result<(), Errno>;
@@ -127,7 +126,19 @@ impl Machine {
         let result = match self.cpu.get(1) {
             1 | 188 => return Some(Stop::Exited(a as u8)), // exit, exit_group
             3 => {
+                // A signal that came before the read interrupts it, as on
+                // Linux, instead of waiting behind it.
+                self.poll_signals(host);
+                if self.signals.deliverable() {
+                    self.signals.set_waiting(true);
+                    return None;
+                }
                 let mut buf = vec![0; c.min(1 << 16) as usize];
+                // Check the buffer before taking input that would be lost.
+                if let Err(fault) = self.mem.read_bytes(b, &mut buf) {
+                    return self.finish_syscall(Err(fault.into()));
+                }
+                host.set_alarm(self.signals.alarm());
                 // Time spent waiting is not run time.
                 self.signals.pause_clock(host.clock());
                 let result = host.read(a, &mut buf);
@@ -153,7 +164,7 @@ impl Machine {
                 }
             }
             4 => self.sys_write(host, a, b, c),
-            5 => path(a).and_then(|p| host.open(&p, OpenFlags::decode(b)?, c)),
+            5 => path(a).and_then(|p| host.open(&p, OpenFlags::decode(b), c)),
             6 => host.close(a).map(|()| 0),
             9 => path(a)
                 .and_then(|from| host.link(&from, &path(b)?))
@@ -176,13 +187,14 @@ impl Machine {
             95 => host.fsync(a).map(|()| 0),
             102 => self.sigaction(a, b, c, self.cpu.get(12)),
             103 => self.sigprocmask(a, b, c, d),
-            117 => self.getrusage(host, b),
+            117 => self.getrusage(host, a, b),
             119 => host.getcwd().and_then(|cwd| {
                 if cwd.len() as u32 >= b {
                     return Err(ERANGE);
                 }
                 self.mem.write_bytes(a, &cwd)?;
-                self.mem.write_u8(a.checked_add(cwd.len() as u32).ok_or(EFAULT)?, 0)?;
+                self.mem
+                    .write_u8(a.checked_add(cwd.len() as u32).ok_or(EFAULT)?, 0)?;
                 Ok(cwd.len() as u32 + 1)
             }),
             216 => {
@@ -193,6 +205,11 @@ impl Machine {
             }
             _ => Err(ENOSYS),
         };
+        self.finish_syscall(result)
+    }
+
+    /// Returns result to the program and goes past the trap.
+    fn finish_syscall(&mut self, result: Result<u32, Errno>) -> Option<Stop> {
         let (value, failed) = match result {
             Ok(value) => (value, false),
             Err(errno) => (errno, true),
@@ -273,10 +290,12 @@ mod tests {
     use std::collections::VecDeque;
 
     /// A host whose reads give the results it is told to, which reads
-    /// fill with b'x', and which records writes and the flags of the last open.
+    /// fill with b'x', which sends signals once, and which records writes
+    /// and the flags of the last open.
     #[derive(Default)]
     struct Script {
         reads: VecDeque<Result<Option<usize>, Errno>>,
+        signals: SignalSet,
         written: Vec<u8>,
         opened: Option<OpenFlags>,
     }
@@ -294,7 +313,7 @@ mod tests {
             0
         }
         fn signals(&mut self) -> SignalSet {
-            SignalSet::EMPTY
+            std::mem::take(&mut self.signals)
         }
         fn write(&mut self, _: u32, data: &[u8]) -> Result<usize, Errno> {
             self.written.extend_from_slice(data);
@@ -419,12 +438,52 @@ mod tests {
                 None,
             )
         };
-        // O_RDONLY | O_TRUNC | O_APPEND neither truncates nor writes.
-        assert_eq!(open(0x408), flags(true, false, false, false, false, false));
+        // O_RDONLY | O_TRUNC | O_APPEND truncates, as on Linux.
+        assert_eq!(open(0x408), flags(true, false, true, false, false, true));
+        // O_RDONLY | O_CREAT creates.
+        assert_eq!(open(0x200), flags(true, false, false, true, false, false));
         // O_WRONLY | O_CREAT | O_EXCL
         assert_eq!(open(0xa01), flags(false, true, false, true, true, false));
         // O_RDWR | O_APPEND | O_TRUNC, and O_EXCL without O_CREAT
         assert_eq!(open(0xc0a), flags(true, true, true, false, false, true));
-        assert_eq!(open(3), (None, Some(EINVAL)));
+        // Access mode 3 allows neither reading nor writing.
+        assert_eq!(open(3), flags(false, false, false, false, false, false));
+    }
+
+    #[test]
+    fn read_into_a_bad_buffer_keeps_the_input() {
+        let mut m = Machine::new_for_test();
+        // No reads are scripted: the host must not be asked.
+        let mut host = Script::default();
+        assert_eq!(
+            call(&mut m, &mut host, 3, [0, 0x40, 2]),
+            (None, EFAULT, true, 0x1004)
+        );
+    }
+
+    #[test]
+    fn signal_before_a_read_interrupts_it() {
+        let mut m = Machine::new_for_test();
+        m.mem.set_stack(0x1_0000..0x2_0000);
+        // SIGINT's handler at 0x4000, without SA_RESTART.
+        m.mem.write_words(0x1_f000, &[0x4000, 0, 0, 0, 0]).unwrap();
+        assert_eq!(m.sigaction(crate::SIGINT, 0x1_f000, 0, 8), Ok(0));
+        m.cpu.set(14, 0x1_9000);
+        let mut host = Script {
+            signals: SignalSet::of(crate::SIGINT),
+            ..Script::default()
+        };
+        // The read stops at its trap, without asking the host for input.
+        assert_eq!(
+            call(&mut m, &mut host, 3, [0, 0x1_8000, 16]),
+            (None, 0, false, 0x1000)
+        );
+        // The handler runs, and the read returns EINTR when it does.
+        assert_eq!(m.deliver_pending(), None);
+        assert_eq!(m.cpu.pc, 0x4000);
+        let frame = m.cpu.get(14);
+        let [pc, npc] = m.mem.read_words(frame + 100).unwrap();
+        let o0 = m.mem.read_u32(frame + 96 + 16 + 32).unwrap();
+        assert_eq!((pc, npc, o0), (0x1004, 0x1008, EINTR));
     }
 }

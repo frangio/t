@@ -272,16 +272,19 @@ impl Cpu {
                 self.npc = jump_address;
             }
 
-            // C.9 Trap on Integer Condition Instructions; the flush windows
-            // trap (ta 3) is handled here alongside SAVE and RESTORE.
+            // C.9 Trap on Integer Condition Instructions. Linux's traps that
+            // only touch registers are handled here, as SAVE and RESTORE are:
+            // flush windows (ta 3), get and set icc in %g1 (ta 0x20, 0x21) and
+            // get PSR in %o0 (ta 0x22).
             0x3a => {
                 if self.eval_icc(rd & 15) {
                     // operand2<6:0> is software_trap# when i = 1.
-                    let trap_number = r_rs1.wrapping_add(operand2) & 0x7f;
-                    if trap_number == 3 {
-                        self.flush_windows(mem)?;
-                    } else {
-                        return Err(Trap::Software(trap_number));
+                    match r_rs1.wrapping_add(operand2) & 0x7f {
+                        3 => self.flush_windows(mem)?,
+                        0x20 => self.set(1, self.psr() >> 20 & 15),
+                        0x21 => self.set_icc_from_psr(self.get(1) << 20),
+                        0x22 => self.set(8, self.psr()),
+                        trap_number => return Err(Trap::Software(trap_number)),
                     }
                 }
             }
@@ -645,8 +648,7 @@ mod tests {
         let (mut cpu, mut mem) = (Cpu::default(), Memory::default());
         mem.map(0x1000, 0x2000);
         mem.set_stack(0xf_0000..0x11_0000);
-        // Start one window past the invalid window, as in a running process.
-        cpu.save(&mut mem).unwrap();
+        // From the starting window, whose registers are spilled too.
         cpu.set(14, 0x10_0000);
         cpu.set(16, 0x1234);
         cpu.save(&mut mem).unwrap();

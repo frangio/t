@@ -9,7 +9,9 @@ use crate::syscall::{Errno, Host, errno::*};
 use crate::{Machine, Stop};
 
 pub const SIGINT: u32 = 2;
+pub const SIGQUIT: u32 = 3;
 const SIGILL: u32 = 4;
+const SIGTRAP: u32 = 5;
 const SIGEMT: u32 = 7;
 const SIGFPE: u32 = 8;
 const SIGKILL: u32 = 9;
@@ -112,6 +114,16 @@ impl Signals {
         self.waiting
     }
 
+    /// Whether a pending signal is not blocked.
+    pub(crate) fn deliverable(&self) -> bool {
+        self.pending & !self.blocked != 0
+    }
+
+    /// When ITIMER_REAL expires, in host clock time.
+    pub(crate) fn alarm(&self) -> Option<u64> {
+        self.timers[0].deadline
+    }
+
     pub(crate) fn resume_clock(&mut self, now: u64) {
         self.run_clock.resume(now);
     }
@@ -161,7 +173,9 @@ fn signal_for(trap: Trap) -> u32 {
     match trap {
         Trap::InstructionAccessException | Trap::DataAccessException => SIGSEGV,
         Trap::MemAddressNotAligned => SIGBUS,
-        Trap::FpException | Trap::DivisionByZero => SIGFPE,
+        // ta 1 is the breakpoint trap and ta 2 the divide-by-zero trap.
+        Trap::Software(1) => SIGTRAP,
+        Trap::FpException | Trap::DivisionByZero | Trap::Software(2) => SIGFPE,
         Trap::TagOverflow => SIGEMT,
         Trap::IllegalInstruction | Trap::PrivilegedInstruction | Trap::Software(_) => SIGILL,
     }
@@ -381,10 +395,21 @@ impl Machine {
         Ok((now, &mut self.signals.timers[which as usize]))
     }
 
-    /// getrusage(2): the user time is the time the program has run, as the
-    /// virtual timer counts it; the rest of the struct rusage is 0.
-    pub(crate) fn getrusage(&mut self, host: &mut dyn Host, addr: u32) -> Result<u32, Errno> {
-        let user = self.signals.run_clock.time(host.clock());
+    /// getrusage(2) for RUSAGE_SELF 0, RUSAGE_THREAD 1 or RUSAGE_CHILDREN -1:
+    /// the user time is the time the program has run, as the virtual timer
+    /// counts it, or 0 for the children it has none of; the rest of the
+    /// struct rusage is 0.
+    pub(crate) fn getrusage(
+        &mut self,
+        host: &mut dyn Host,
+        who: u32,
+        addr: u32,
+    ) -> Result<u32, Errno> {
+        let user = match who {
+            0 | 1 => self.signals.run_clock.time(host.clock()),
+            u32::MAX => 0,
+            _ => return Err(EINVAL),
+        };
         let mut rusage = [0u32; 18];
         rusage[0] = (user / 1_000_000) as u32;
         rusage[1] = (user % 1_000_000) as u32;
@@ -413,7 +438,8 @@ impl Machine {
         Ok(0)
     }
 
-    /// setitimer(2): a value of 0 stops the timer.
+    /// setitimer(2): a value of 0 stops the timer, as does a null new, which
+    /// Linux takes as all zero.
     pub(crate) fn setitimer(
         &mut self,
         host: &mut dyn Host,
@@ -421,7 +447,10 @@ impl Machine {
         new: u32,
         old: u32,
     ) -> Result<u32, Errno> {
-        let [interval_s, interval_us, value_s, value_us] = self.mem.read_words(new)?;
+        let [interval_s, interval_us, value_s, value_us] = match new {
+            0 => [0; 4],
+            _ => self.mem.read_words(new)?,
+        };
         if interval_us >= 1_000_000 || value_us >= 1_000_000 {
             return Err(EINVAL);
         }
@@ -471,7 +500,7 @@ mod tests {
     #[test]
     fn fault_enters_handler_and_sigreturn_resumes() {
         let mut m = machine();
-        // One call deeper than the starting window, which is marked invalid.
+        // One call deeper than the starting window, whose caller's is invalid.
         m.cpu.set(14, 0x1_9000);
         m.cpu.save(&mut m.mem).unwrap();
         (m.cpu.pc, m.cpu.npc) = (0x2000, 0x2004);

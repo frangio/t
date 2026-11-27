@@ -55,7 +55,10 @@ pub(crate) struct Cpu {
 }
 
 impl Default for Cpu {
-    /// The state in which qemu-sparc starts a process.
+    /// The state in which qemu-sparc starts a process, but for WIM: as on
+    /// Linux, the process starts in a valid window, and the one above it,
+    /// where its caller's would be, is invalid. (qemu marks the starting
+    /// window itself invalid, so that windows 1 to 7 look like callers.)
     fn default() -> Self {
         Cpu {
             pc: 0,
@@ -63,7 +66,7 @@ impl Default for Cpu {
             annul: false,
             regs: [0; 8 + 16 * NWINDOWS as usize],
             cwp: 0,
-            wim: 1,
+            wim: 2,
             n: false,
             z: true,
             v: false,
@@ -335,9 +338,7 @@ mod tests {
     #[test]
     fn flush_windows_writes_every_frame() {
         let (mut cpu, mut mem) = (Cpu::default(), stack());
-        // A process starts in a window marked invalid, as in qemu, whose
-        // registers are never spilled: start one call deeper.
-        cpu.save(&mut mem).unwrap();
+        // From the starting window, whose registers are spilled too.
         for d in 0..3 {
             cpu.set(14, sp(d));
             cpu.set(16, 100 + d);

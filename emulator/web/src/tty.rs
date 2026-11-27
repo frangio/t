@@ -3,7 +3,8 @@
 //! Raw bytes from `xterm.js` enter through [`Tty::input`]: VT escape sequences
 //! are filtered out, characters are edited in a canonical line buffer and
 //! echoed to the output buffer, newlines and `Ctrl-D` commit delimited records
-//! for [`Tty::read`], and `Ctrl-C` flushes pending input and raises `SIGINT`.
+//! for [`Tty::read`], and `Ctrl-C` and `Ctrl-\` flush pending input and raise
+//! `SIGINT` and `SIGQUIT`.
 
 use std::collections::VecDeque;
 
@@ -31,8 +32,10 @@ pub struct Tty {
     ready: VecDeque<Vec<u8>>,
     /// Echoed input and program output waiting to be written to the terminal.
     output: Vec<u8>,
-    /// Whether `Ctrl-C` raised `SIGINT` since it was last polled.
+    /// Whether `Ctrl-C` raised `SIGINT`, and `Ctrl-\` `SIGQUIT`, since they
+    /// were last polled.
     interrupted: bool,
+    quit: bool,
     esc: Esc,
     /// True immediately after `\r`, so a following `\n` in a CRLF pair is ignored.
     last_cr: bool,
@@ -54,9 +57,9 @@ impl Tty {
                 b'O' => self.esc = Esc::Ss3,
                 b']' => self.esc = Esc::Osc,
                 0x1b => {}
-                0x03 => {
+                0x03 | 0x1c => {
                     self.esc = Esc::Ground;
-                    self.interrupt();
+                    self.interrupt(b);
                 }
                 _ => self.esc = Esc::Ground,
             },
@@ -64,26 +67,26 @@ impl Tty {
                 0x20..=0x3f => {}
                 0x40..=0x7e => self.esc = Esc::Ground,
                 0x1b => self.esc = Esc::Esc,
-                0x03 => {
+                0x03 | 0x1c => {
                     self.esc = Esc::Ground;
-                    self.interrupt();
+                    self.interrupt(b);
                 }
                 _ => self.esc = Esc::Ground,
             },
             Esc::Ss3 => match b {
                 0x1b => self.esc = Esc::Esc,
-                0x03 => {
+                0x03 | 0x1c => {
                     self.esc = Esc::Ground;
-                    self.interrupt();
+                    self.interrupt(b);
                 }
                 _ => self.esc = Esc::Ground,
             },
             Esc::Osc => match b {
                 0x07 => self.esc = Esc::Ground,
                 0x1b => self.esc = Esc::OscEsc,
-                0x03 => {
+                0x03 | 0x1c => {
                     self.esc = Esc::Ground;
-                    self.interrupt();
+                    self.interrupt(b);
                 }
                 _ => {}
             },
@@ -93,9 +96,9 @@ impl Tty {
                 b'O' => self.esc = Esc::Ss3,
                 b']' => self.esc = Esc::Osc,
                 0x1b => self.esc = Esc::Esc,
-                0x03 => {
+                0x03 | 0x1c => {
                     self.esc = Esc::Ground;
-                    self.interrupt();
+                    self.interrupt(b);
                 }
                 _ => self.esc = Esc::Ground,
             },
@@ -112,7 +115,7 @@ impl Tty {
             }
             b'\n' if was_cr => {}
             b'\n' => self.commit_newline(),
-            0x03 => self.interrupt(),
+            0x03 | 0x1c => self.interrupt(b),
             0x04 => self.ready.push_back(std::mem::take(&mut self.line)),
             0x08 | 0x7f => {
                 if self.pop_char() {
@@ -133,11 +136,18 @@ impl Tty {
         self.ready.push_back(std::mem::take(&mut self.line));
     }
 
-    fn interrupt(&mut self) {
-        self.output.extend_from_slice(b"^C\n");
+    /// Ctrl-C raises SIGINT and Ctrl-\ SIGQUIT, and both flush pending input.
+    fn interrupt(&mut self, ctrl: u8) {
+        let quit = ctrl == 0x1c;
+        self.output
+            .extend_from_slice(if quit { b"^\\\n" } else { b"^C\n" });
         self.line.clear();
         self.ready.clear();
-        self.interrupted = true;
+        if quit {
+            self.quit = true;
+        } else {
+            self.interrupted = true;
+        }
     }
 
     /// Pops one UTF-8 scalar value from the edit buffer, returning whether
@@ -189,6 +199,11 @@ impl Tty {
     pub fn take_interrupted(&mut self) -> bool {
         std::mem::take(&mut self.interrupted)
     }
+
+    /// Returns and clears the pending `SIGQUIT` flag.
+    pub fn take_quit(&mut self) -> bool {
+        std::mem::take(&mut self.quit)
+    }
 }
 
 #[cfg(test)]
@@ -232,7 +247,10 @@ mod tests {
         let mut tty = Tty::default();
         tty.input(b"; header\n(+ 1\n\t2)\n");
         assert_eq!(tty.take_output(), b"; header\n(+ 1\n\t2)\n");
-        assert_eq!(drain_reads(&mut tty, 32), ["; header\n", "(+ 1\n", "\t2)\n"]);
+        assert_eq!(
+            drain_reads(&mut tty, 32),
+            ["; header\n", "(+ 1\n", "\t2)\n"]
+        );
 
         // CRLF counts as a single newline, even across chunks, while doubled
         // LF or CR submits an empty second line.
@@ -280,6 +298,12 @@ mod tests {
         tty.input(b"after\r");
         assert_eq!(tty.take_output(), b"after\n");
         assert_eq!(drain_reads(&mut tty, 16), ["after\n"]);
+
+        // Ctrl-\ flushes too, but raises SIGQUIT.
+        tty.input(b"more\nx\x1c");
+        assert_eq!(tty.take_output(), b"more\nx^\\\n");
+        assert_eq!((tty.take_quit(), tty.take_interrupted()), (true, false));
+        assert_eq!(tty.readable(), 0);
     }
 
     #[test]

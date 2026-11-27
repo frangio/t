@@ -6,7 +6,7 @@ mod tty;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use emulator::{Errno, Host, Machine, OpenFlags, SIGINT, SignalSet, Stat, Stop, errno::*};
+use emulator::{Errno, Host, Machine, OpenFlags, SIGINT, SIGQUIT, SignalSet, Stat, Stop, errno::*};
 use tty::Tty;
 use wasm_bindgen::prelude::*;
 
@@ -62,6 +62,8 @@ struct Browser {
     /// Counts modifications, for inode numbers and modification times that
     /// order files as T expects.
     clock: u32,
+    /// When ITIMER_REAL expires, from [`Host::set_alarm`].
+    alarm: Option<u64>,
 }
 
 impl Browser {
@@ -138,7 +140,13 @@ impl Host for Browser {
         let file = match get(&mut self.fds, fd)? {
             Fd::File(f) if f.flags.read => f,
             Fd::File(_) => return Err(EBADF),
-            Fd::Terminal => return Ok(self.tty.read(buf)),
+            Fd::Terminal => {
+                return match self.tty.read(buf) {
+                    // An expired alarm interrupts the wait, as SIGALRM would.
+                    None if self.alarm.is_some_and(|t| t <= clock_micros()) => Err(EINTR),
+                    read => Ok(read),
+                };
+            }
         };
         let data = self.files.get(&file.path).map_or(&[][..], |f| &f.data);
         let n = buf.len().min(data.len().saturating_sub(file.pos));
@@ -296,11 +304,18 @@ impl Host for Browser {
     }
 
     fn signals(&mut self) -> SignalSet {
+        let mut set = SignalSet::EMPTY;
         if self.tty.take_interrupted() {
-            SignalSet::of(SIGINT)
-        } else {
-            SignalSet::EMPTY
+            set.insert(SIGINT);
         }
+        if self.tty.take_quit() {
+            set.insert(SIGQUIT);
+        }
+        set
+    }
+
+    fn set_alarm(&mut self, deadline: Option<u64>) {
+        self.alarm = deadline;
     }
 }
 
@@ -326,6 +341,7 @@ impl Session {
             tty: Tty::default(),
             changed: BTreeSet::new(),
             clock: 0,
+            alarm: None,
         };
         // T only looks for its own executable, so that it need not complain
         // it cannot find its full path name.
@@ -366,13 +382,29 @@ impl Session {
         self.host.files.get(path).map(|f| f.data.clone())
     }
 
-    /// Creates or replaces a user file, without counting it as a change.
-    /// System startup files (/bin/t) are protected.
-    pub fn add_file(&mut self, path: &str, data: Vec<u8>) {
+    /// The modification time of the file at an absolute path, to save with
+    /// it so that T still sees which of two files is newer after a reload.
+    pub fn mtime(&self, path: &str) -> Option<u32> {
+        self.host.files.get(path).map(|f| f.mtime)
+    }
+
+    /// While T waits for input, the milliseconds until its ITIMER_REAL
+    /// expires, after which running it again delivers SIGALRM.
+    pub fn alarm_in(&self) -> Option<f64> {
+        let deadline = self.host.alarm?;
+        Some(deadline.saturating_sub(clock_micros()) as f64 / 1000.0)
+    }
+
+    /// Creates or replaces a user file, with the modification time it was
+    /// saved with, without counting it as a change. Files modified later
+    /// are newer. System startup files (/bin/t) are protected.
+    pub fn add_file(&mut self, path: &str, data: Vec<u8>, mtime: u32) {
         if let Ok(resolved) = self.host.resolve(path.as_bytes())
             && !Browser::is_system_path(&resolved)
         {
-            self.host.add(resolved, data);
+            self.host.add(resolved.clone(), data);
+            self.host.files.get_mut(&resolved).unwrap().mtime = mtime;
+            self.host.clock = self.host.clock.max(mtime);
         }
     }
 }
@@ -389,6 +421,7 @@ mod tests {
             tty: Tty::default(),
             changed: BTreeSet::new(),
             clock: 0,
+            alarm: None,
         };
         host.add(format!("{HOME}/f"), b"old".to_vec());
         host
@@ -488,12 +521,36 @@ mod tests {
         let mut session = Session::new(elf).unwrap();
         assert_eq!(session.file(BIN_PATH), Some(Vec::new()));
 
-        session.add_file(BIN_PATH, b"clobbered".to_vec());
-        session.add_file("/bin/../bin/t", b"clobbered".to_vec());
-        session.add_file("//bin/t", b"clobbered".to_vec());
-        session.add_file("/home/t/user.t", b"(+ 1 2)".to_vec());
+        session.add_file(BIN_PATH, b"clobbered".to_vec(), 9);
+        session.add_file("/bin/../bin/t", b"clobbered".to_vec(), 9);
+        session.add_file("//bin/t", b"clobbered".to_vec(), 9);
+        session.add_file("/home/t/user.t", b"(+ 1 2)".to_vec(), 9);
 
         assert_eq!(session.file(BIN_PATH), Some(Vec::new()));
         assert_eq!(session.file("/home/t/user.t"), Some(b"(+ 1 2)".to_vec()));
+    }
+
+    /// Restored files keep their saved order whatever order they are added
+    /// in, and files written afterwards are newer than all of them.
+    #[test]
+    fn restored_files_keep_their_modification_order() {
+        let mut elf = vec![0u8; 52];
+        elf[0..6].copy_from_slice(b"\x7fELF\x01\x02");
+        elf[18..20].copy_from_slice(&2u16.to_be_bytes());
+        elf[42..44].copy_from_slice(&32u16.to_be_bytes());
+        let mut session = Session::new(elf).unwrap();
+        // hello.t was edited after hello.so was compiled, but comes first.
+        session.add_file("/home/t/hello.t", b"new".to_vec(), 40);
+        session.add_file("/home/t/hello.so", b"old".to_vec(), 30);
+        let mtime = |s: &Session, p| s.mtime(p).unwrap();
+        assert!(mtime(&session, "/home/t/hello.t") > mtime(&session, "/home/t/hello.so"));
+        let flags = OpenFlags {
+            write: true,
+            create: true,
+            ..OpenFlags::default()
+        };
+        let fd = session.host.open(b"x.so", flags, 0).unwrap();
+        session.host.write(fd, b"x").unwrap();
+        assert!(mtime(&session, "/home/t/x.so") > mtime(&session, "/home/t/hello.t"));
     }
 }

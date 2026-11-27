@@ -12,7 +12,7 @@ mod signal;
 mod syscall;
 
 pub use cpu::Trap;
-pub use signal::{SIGINT, SignalSet};
+pub use signal::{SIGINT, SIGQUIT, SignalSet};
 pub use syscall::{Errno, Host, OpenFlags, Stat, errno};
 
 pub struct Machine {

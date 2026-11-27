@@ -6,7 +6,12 @@
 
 (qemu's -D would take a file descriptor and shift the program's.) Prints
 the last matching state and the first two that differ.
+
+WIM is not compared: qemu starts a process with its own window marked
+invalid, and Linux, like the emulator, with the one above it, so the two
+spill and fill registers at different calls without changing their values.
 """
+import re
 import sys
 
 
@@ -18,7 +23,7 @@ def states(path):
     with open(path) as f:
         for line in f:
             if line != "\n":
-                state.append(line)
+                state.append(re.sub(r"wim: [0-9a-f]+", "wim: -", line))
             elif state:
                 if state[0] != last_pc:
                     yield "".join(state)
