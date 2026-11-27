@@ -27,7 +27,7 @@ term.focus();
 const load = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
 const encoder = new TextEncoder();
 await init();
-const session = new Session(await load("t.elf"), await load("tfix19.t"));
+const session = new Session(await load("t.elf"));
 for (const key of storedPaths()) {
   session.add_file(key.slice(prefix.length), Uint8Array.fromBase64(storage.getItem(key)));
 }

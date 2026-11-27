@@ -1,9 +1,8 @@
 #!/bin/sh
 # Check that T evaluates, compiles and loads, survives garbage collection,
-# exits at the end of its input, handles signals, and sees waiting input.
+# handles signals, and sees waiting input.
 #
-#   test-repl.sh COMMAND...    COMMAND runs T, such as `qemu-sparc t.elf`,
-#                              with TSYSTEM set to the tsystem directory
+#   test-repl.sh COMMAND...    COMMAND runs T, such as `qemu-sparc t.elf`
 set -eu
 
 dir=$(mktemp -d)
@@ -23,7 +22,7 @@ cat > hello.t <<'END'
 END
 
 # The garbage collector runs while BUILD makes its lists.
-timeout 600 "$@" > out <<'END' || { cat out; echo 'T did not exit at end of input'; exit 1; }
+timeout 600 "$@" > out <<'END' || { cat out; echo 'T failed'; exit 1; }
 (+ 1 2)
 (expt 2 100)
 (sqrt 2.0)
@@ -35,6 +34,7 @@ timeout 600 "$@" > out <<'END' || { cat out; echo 'T did not exit at end of inpu
 (define (build n) (do ((i 0 (+ i 1)) (l '() (cons i l))) ((= i n) l)))
 (list (length (build 300000)) (length (build 300000)))
 (time (sum-sq 1000))
+(exit)
 END
 cat out
 expect \
@@ -53,6 +53,7 @@ awk '/^virtual time = / { ok = $4 < 60 } END { exit !ok }' out ||
 timeout 60 "$@" > out <<'END'
 (car ((*value t-implementation-env 'make-pointer) '(1) 100000000))
 (+ 1 2)
+(exit)
 END
 expect '** Error: reference to non-existent memory' '>> 3'
 
@@ -76,7 +77,7 @@ await '^Interrupt'
 # CHAR-READY? sees a line that arrives while T is running.
 echo "(block (read-char (standard-input)) (do () ((char-ready? (standard-input)) 'ready)))" >&3
 sleep 1
-echo '(+ 1 2)' >&3
+printf '(+ 1 2)\n(exit)\n' >&3
 await '^>> READY'
 exec 3>&-
 wait $pid

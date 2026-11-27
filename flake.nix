@@ -19,7 +19,6 @@
         ;
 
       t = pkgs.writeShellScriptBin "t" ''
-        export TSYSTEM=${./tsystem}
         exec ${pkgs.qemu-user}/bin/qemu-sparc ${t-elf}/t.elf "$@"
       '';
 
@@ -89,7 +88,6 @@
           ${xterm}/css/xterm.css ${xterm}/lib/xterm.mjs ${xterm-addon-fit}/lib/addon-fit.mjs
         install -m644 ${./emulator/web/index.html} $out/index.html
         install -m644 ${./emulator/web/main.js} $out/main.js
-        install -m644 ${./tsystem/tfix19.t} $out/tfix19.t
       '';
     in
     {
@@ -107,7 +105,7 @@
         '';
 
         repl-emulator = pkgs.runCommand "t-test-repl-emulator" { } ''
-          TSYSTEM=${./tsystem} sh ${./tools/test-repl.sh} ${emulator}/bin/emulator ${t-elf}/t.elf
+          sh ${./tools/test-repl.sh} ${emulator}/bin/emulator ${t-elf}/t.elf
           touch $out
         '';
       };

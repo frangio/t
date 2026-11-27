@@ -12,7 +12,6 @@ use wasm_bindgen::prelude::*;
 
 const HOME: &str = "/home/t";
 const BIN_PATH: &str = "/bin/t";
-const TFIX_PATH: &str = "/tsystem/tfix19.t";
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
@@ -110,7 +109,7 @@ impl Browser {
     }
 
     fn is_system_path(path: &str) -> bool {
-        matches!(path, BIN_PATH | TFIX_PATH)
+        path == BIN_PATH
     }
 
     fn note_changed(&mut self, path: &str) {
@@ -314,11 +313,10 @@ pub struct Session {
 
 #[wasm_bindgen]
 impl Session {
-    /// Starts the executable image as /bin/t, in an empty home directory,
-    /// with TSYSTEM set to /tsystem and tfix19.t installed there.
+    /// Starts the executable image as /bin/t, in an empty home directory.
     #[wasm_bindgen(constructor)]
-    pub fn new(image: Vec<u8>, tfix: Vec<u8>) -> Result<Session, JsError> {
-        let envp: &[&[u8]] = &[b"HOME=/home/t", b"TSYSTEM=/tsystem"];
+    pub fn new(image: Vec<u8>) -> Result<Session, JsError> {
+        let envp: &[&[u8]] = &[b"HOME=/home/t"];
         let machine = Machine::new(&image, &[BIN_PATH.as_bytes()], envp)
             .map_err(|e| JsError::new(&e))?;
         let mut host = Browser {
@@ -332,7 +330,6 @@ impl Session {
         // T only looks for its own executable, so that it need not complain
         // it cannot find its full path name.
         host.add(BIN_PATH.into(), Vec::new());
-        host.add(TFIX_PATH.into(), tfix);
         Ok(Session { machine, host })
     }
 
@@ -370,7 +367,7 @@ impl Session {
     }
 
     /// Creates or replaces a user file, without counting it as a change.
-    /// System startup files (/bin/t and /tsystem/tfix19.t) are protected.
+    /// System startup files (/bin/t) are protected.
     pub fn add_file(&mut self, path: &str, data: Vec<u8>) {
         if let Ok(resolved) = self.host.resolve(path.as_bytes())
             && !Browser::is_system_path(&resolved)
@@ -488,18 +485,15 @@ mod tests {
         elf[18..20].copy_from_slice(&2u16.to_be_bytes());
         elf[42..44].copy_from_slice(&32u16.to_be_bytes());
 
-        let mut session = Session::new(elf, b"(herald tfix19)".to_vec()).unwrap();
+        let mut session = Session::new(elf).unwrap();
         assert_eq!(session.file(BIN_PATH), Some(Vec::new()));
-        assert_eq!(session.file(TFIX_PATH), Some(b"(herald tfix19)".to_vec()));
 
         session.add_file(BIN_PATH, b"clobbered".to_vec());
-        session.add_file(TFIX_PATH, b"clobbered".to_vec());
-        session.add_file("/tsystem/../tsystem/tfix19.t", b"clobbered".to_vec());
+        session.add_file("/bin/../bin/t", b"clobbered".to_vec());
         session.add_file("//bin/t", b"clobbered".to_vec());
         session.add_file("/home/t/user.t", b"(+ 1 2)".to_vec());
 
         assert_eq!(session.file(BIN_PATH), Some(Vec::new()));
-        assert_eq!(session.file(TFIX_PATH), Some(b"(herald tfix19)".to_vec()));
         assert_eq!(session.file("/home/t/user.t"), Some(b"(+ 1 2)".to_vec()));
     }
 }
