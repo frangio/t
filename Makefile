@@ -1,9 +1,9 @@
 # Build build/t.elf, T linked with the runtime, and test it with
 # `make check`.
 #
-# Run inside the SPARC build environment (nix/t-elf.nix, or `nix develop`),
+# Run inside the SPARC build environment (nix/t.nix, or `nix develop`),
 # which sets CC, LD and OBJCOPY to SPARC tools that find newlib and
-# compiler-rt. T_IMAGE is a T image, such as t.o from `nix build .#t-image`,
+# compiler-rt. T_IMAGE is a T image, such as t-aout.o from `nix build .#t-image`,
 # and SPARC_TAR is sparc.tar.Z from the T 3.1 distribution, for the C and
 # assembly files the distribution links T with.
 
@@ -19,12 +19,13 @@ LDFLAGS = -T runtime/t.ld -z max-page-size=0x1000 -z execstack \
 # as libgcc.a.
 LIBS    = -lm -lc -lgcc
 
+STEM = $(if $(T_IMAGE),$(patsubst %-aout,%,$(basename $(notdir $(T_IMAGE)))),t)
 SRCS = crt0.S start.c \
        errlist.c signal.c sigtramp.S syscalls.c unsupported.c users.c linux.S
 YALE = sparc_start_t sparcassist expand float
-OBJS = $(addprefix build/,$(addsuffix .o,$(basename $(SRCS)) $(YALE) image))
+OBJS = $(addprefix build/,$(addsuffix .o,$(basename $(SRCS)) $(YALE) $(STEM)-elf))
 
-build/t.elf: $(OBJS) runtime/t.ld
+build/$(STEM).elf: $(OBJS) runtime/t.ld
 	$(LD) $(LDFLAGS) -o $@ $(OBJS) $(LIBS)
 
 # The T image, a SunOS a.out object (OMAGIC) as T's linker and suspender
@@ -33,7 +34,7 @@ build/t.elf: $(OBJS) runtime/t.ld
 # that sparc_start_t.s jumps to stay global (T's linker also exports its
 # procedures, such as nlistone, which the runtime defines too); and text and
 # data renamed so that t.ld keeps them together at 0x2000.
-build/image.o: $(T_IMAGE) | build
+build/$(STEM)-elf.o: $(T_IMAGE) | build
 	aout-objcopy -I a.out-sunos-big -O elf32-sparc --remove-leading-char \
 	  -G big_bang -G interrupt_dispatcher \
 	  --rename-section .text=.xt.text --rename-section .data=.xt.data $< $@

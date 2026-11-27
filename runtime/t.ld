@@ -1,7 +1,7 @@
 /*
  * Memory layout of t.elf.
  *
- * The T image (sections .xt.text and .xt.data, from the image.o that
+ * The T image (sections .xt.text and .xt.data, from the *-elf.o object that
  * objcopy makes, see Makefile) goes at 0x2000, where SunOS loaded every
  * SPARC ZMAGIC file. Its data must follow its text directly, as in the
  * a.out object: references into the data are offsets from the text.
