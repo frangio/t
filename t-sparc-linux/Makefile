@@ -1,7 +1,7 @@
 # Build build/t.elf, T linked with the runtime, and test it with
 # `make check`.
 #
-# Run inside the SPARC build environment (bootstrap/default.nix, or `nix develop`),
+# Run inside the SPARC build environment (t-sparc-linux/default.nix, or `nix develop`),
 # which sets CC, LD and OBJCOPY to SPARC tools that find newlib and
 # compiler-rt. T_IMAGE is a T image, such as t-aout.o from `nix build .#t-image`,
 # and SPARC_TAR is sparc.tar.Z from the T 3.1 distribution, for the C and
@@ -29,7 +29,7 @@ build/$(STEM).elf: $(OBJS) runtime/t.ld
 	$(LD) $(LDFLAGS) -o $@ $(OBJS) $(LIBS)
 
 # The T image, a SunOS a.out object (OMAGIC) as T's linker and suspender
-# write it, as an ELF object, by binutils 2.30's objcopy (bootstrap/binutils-aout.nix):
+# write it, as an ELF object, by binutils 2.30's objcopy (t-sparc-linux/binutils-aout.nix):
 # C names without SunOS's leading _; of the image's own symbols, only the two
 # that sparc_start_t.s jumps to stay global (T's linker also exports its
 # procedures, such as nlistone, which the runtime defines too); and text and
@@ -63,12 +63,12 @@ build:
 	mkdir -p $@
 
 check: build/t.elf
-	sh tools/test-repl.sh qemu-sparc $(abspath build/t.elf)
+	sh ../tools/test-repl.sh qemu-sparc $(abspath build/t.elf)
 
 # The same test with our emulator in place of qemu-sparc.
 check-emulator: build/t.elf
-	cargo build --release --manifest-path emulator/Cargo.toml
-	sh tools/test-repl.sh $(abspath emulator/target/release/emulator) $(abspath build/t.elf)
+	cargo build --release --manifest-path ../emulator/Cargo.toml
+	sh ../tools/test-repl.sh $(abspath ../emulator/target/release/emulator) $(abspath build/t.elf)
 
 clean:
 	rm -rf build

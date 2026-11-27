@@ -1,18 +1,23 @@
-# Evaluates T expressions using a SunOS T binary (`t`) inside the NetBSD/sparc
-# VM. Each string in `forms` is evaluated in a fresh T process, followed by
-# `install` to populate $out.
-{
-  pkgs,
-  netbsd,
-  t,
-}:
+# Prebuilt February 1993 SunOS/SPARC T (`st`), runnable in Nix derivations via
+# NetBSD/sparc's COMPAT_SUNOS emulation (`run`).
+{ pkgs, sparc-tar }:
 let
+  netbsd = import ./netbsd { inherit pkgs; };
+
+  st = pkgs.runCommand "st-3.1" { } ''
+    gzip -dc ${sparc-tar} | tar -xOf - st > $out
+  '';
+
   # Placed in .t so /t/.t can also serve as a default TSYSTEM directory.
   bin = pkgs.runCommand "t-sunos-bin" { } ''
-    install -Dm755 ${t} $out/.t/t
+    install -Dm755 ${st} $out/.t/t
   '';
 in
 {
+  inherit netbsd st;
+
+  # Evaluates each string in `forms` in a fresh SunOS T process inside the
+  # NetBSD/sparc VM, then runs `install` to populate $out.
   run =
     {
       name,

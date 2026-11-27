@@ -8,19 +8,39 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
-      netbsd = import ./bootstrap/netbsd { inherit pkgs; };
-      t-build = import ./bootstrap { inherit pkgs netbsd; };
-      inherit (t-build)
-        t-sunos
+
+      # The February 1993 T 3.1 distribution (SunOS/SPARC binaries and RISC sources).
+      t31 = pkgs.fetchurl {
+        urls = [
+          "https://people.csail.mit.edu/riastradh/t3.1-cag.tar"
+          "https://web.archive.org/web/2006id_/http://people.csail.mit.edu:80/riastradh/t3.1-cag.tar"
+        ];
+        sha256 = "bba69ff02481c1cb5f6dd5d9a5129156c41486aba2713c1ce5f02ab82aa9bd23";
+      };
+      t31-file =
+        file:
+        pkgs.runCommand file { } ''
+          tar -xOf ${t31} t3.1/${file} > $out
+        '';
+      sparc-tar = t31-file "sparc.tar.Z";
+      sources-tar = t31-file "risc_sources.tar.Z";
+
+      t-sparc-sunos = import ./t-sparc-sunos { inherit pkgs sparc-tar; };
+      t-sparc-linux = import ./t-sparc-linux {
+        inherit
+          pkgs
+          sparc-tar
+          sources-tar
+          t-sparc-sunos
+          ;
+      };
+      inherit (t-sparc-linux)
         t-system
         t-new
         t-image
         t-elf
+        t
         ;
-
-      t = pkgs.writeShellScriptBin "t" ''
-        exec ${pkgs.qemu-user}/bin/qemu-sparc ${t-elf}/t.elf "$@"
-      '';
 
       emulator = pkgs.rustPlatform.buildRustPackage {
         pname = "emulator";
@@ -96,7 +116,10 @@
         default = t;
       };
 
-      legacyPackages.${system} = { inherit netbsd t-sunos; };
+      legacyPackages.${system} = {
+        inherit (t-sparc-sunos) netbsd;
+        inherit t-sparc-sunos t-sparc-linux;
+      };
 
       checks.${system} = {
         repl = pkgs.runCommand "t-test-repl" { } ''
