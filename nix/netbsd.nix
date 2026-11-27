@@ -54,7 +54,7 @@ let
         cp ${../netbsd/install.sh} in/install.sh
         cp -r ${../netbsd/sunos_brk} in/sunos_brk
         cp -r ${headers}/* in
-        (cd in && tar --format=ustar --owner=0 --group=0 --mode=u+w -cf ../in.tar *)
+        (cd in && tar --format=ustar --owner=0 --group=0 --mode=u+w --mtime=@$SOURCE_DATE_EPOCH -cf ../in.tar *)
         ${xfer "in.tar"}
         expect -f ${../netbsd/install.exp}
         install -Dm644 vm/disk.qcow2 $out/disk.qcow2
@@ -80,7 +80,7 @@ in
       ${pkgs.lib.concatMapStrings (dir: "cp -r ${dir}/. in\n") inputs}
       chmod -R u+w in
       cp ${pkgs.writeText "${name}.sh" ("out=/t/out\nexport out\nmkdir $out\n" + script)} in/.run.sh
-      (cd in && tar --format=v7 -cf ../in.tar $(ls -A))
+      (cd in && tar --format=v7 --mtime=@$SOURCE_DATE_EPOCH -cf ../in.tar $(ls -A))
       ${xfer "in.tar"}
 
       timeout 6h ${qemu} < /dev/null

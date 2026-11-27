@@ -109,7 +109,7 @@ let
   # (t-aout.o).
   t-new = link-t "t-new" "${t-system}/tsystem/new-aout.o";
   t-image = pkgs.runCommand "t-image-3.1" sparcbuild-env ''
-    cp -r ${t-system}/sources sources
+    cp -r --preserve=timestamps ${t-system}/sources sources
     chmod -R u+w sources
     mkdir tsystem
     # Run from a relative path: T records argv[0] in the suspended image.
