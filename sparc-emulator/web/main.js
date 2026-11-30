@@ -1,6 +1,6 @@
-// T behind a plain input field. The emulator runs in slices of instructions so
-// that the page stays responsive; when T waits for input, the next line
-// resumes it.
+// T behind a plain input field that sits after its prompt. The emulator runs
+// in slices of instructions so that the page stays responsive; when T waits
+// for input, the next line resumes it.
 import init, { Session } from "./t_web.js";
 
 // Where T's files are kept. sessionStorage would keep them for this tab only.
@@ -12,18 +12,25 @@ const mtimePrefix = "t-mtime:";
 
 const storedPaths = () => Object.keys(storage).filter((key) => key.startsWith(prefix));
 
+const screen = document.getElementById("screen");
 const output = document.getElementById("output");
+const prompt = document.getElementById("prompt");
 const input = document.getElementById("input");
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
 // Appends T's output, following it if the page was already at the bottom.
+// The unfinished last line, such as T's prompt, stays in front of the input.
 function write(bytes) {
   const text = typeof bytes === "string" ? bytes : decoder.decode(bytes, { stream: true });
   if (!text) return;
-  const atBottom = output.scrollHeight - output.scrollTop - output.clientHeight < 4;
-  output.append(text);
-  if (atBottom) output.scrollTop = output.scrollHeight;
+  document.getElementById("loading")?.remove();
+  const atBottom = screen.scrollHeight - screen.scrollTop - screen.clientHeight < 4;
+  const all = prompt.textContent + text;
+  const end = all.lastIndexOf("\n") + 1;
+  if (end) output.append(all.slice(0, end));
+  prompt.textContent = all.slice(end);
+  if (atBottom) screen.scrollTop = screen.scrollHeight;
 }
 
 const load = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
@@ -72,7 +79,7 @@ function save(paths) {
 // control character such as Ctrl-C ("\x03") or Ctrl-\ ("\x1c").
 function send(text) {
   session.input(encoder.encode(text));
-  output.scrollTop = output.scrollHeight;
+  screen.scrollTop = screen.scrollHeight;
   write(session.take_output());
   if (state === "input") run();
 }
@@ -118,8 +125,8 @@ document.getElementById("interrupt").onclick = (event) => {
   input.focus();
 };
 
-// Clicking the output to read it, rather than to select text, returns to the input.
-output.onclick = () => {
+// Clicking the screen to read it, rather than to select text, returns to the input.
+screen.onclick = () => {
   if (getSelection().toString() === "") input.focus({ preventScroll: true });
 };
 input.focus({ preventScroll: true });

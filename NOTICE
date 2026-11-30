@@ -52,6 +52,9 @@ Libraries linked into the builds
   Apache License 2.0), based on Berkeley SoftFloat (BSD 3-Clause), and the
   Rust crates in sparc-emulator/Cargo.lock and sparc-emulator/web/Cargo.lock,
   under their own licenses.
+- The `site` output's book icon is from Lucide (https://lucide.dev, ISC
+  License), and its GitHub logo is GitHub's trademark, used as GitHub's brand
+  guidelines allow (https://brand.github.com/foundations/logo).
 
 The build also runs, without redistributing them, NetBSD 11.1 for SPARC, QEMU,
 and GNU binutils 2.30.
