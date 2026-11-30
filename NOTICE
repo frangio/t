@@ -1,0 +1,59 @@
+This repository's own code is under the MIT License (see LICENSE). It also
+contains, and its builds incorporate, third-party material under the terms
+below.
+
+T 3.1
+=====
+
+t-sparc-linux/linux.patch modifies, and t.elf and the `web` output contain,
+T 3.1 from the T Project at Yale (t3.1-cag.tar, fetched at build time). Its
+sources carry this notice:
+
+  Copyright (c) 1985 Yale University
+      Authors: N Adams, R Kelsey, D Kranz, J Philbin, J Rees.
+  This material was developed by the T Project at the Yale University Computer
+  Science Department.  Permission to copy this software, to redistribute it,
+  and to use it for any purpose is granted, subject to the following restric-
+  tions and understandings.
+  1. Any copy made of this software must include this copyright notice in full.
+  2. Users of this software agree to make their best efforts (a) to return
+     to the T Project at Yale any improvements or extensions that they make,
+     so that these may be included in future releases; and (b) to inform
+     the T Project of noteworthy uses of this software.
+  3. All materials developed as a consequence of the use of this software
+     shall duly acknowledge such use, in accordance with the usual standards
+     of acknowledging credit in academic research.
+  4. Yale has made no warrantee or representation that the operation of
+     this software will be error-free, and Yale is under no obligation to
+     provide any services, by way of maintenance, update, or otherwise.
+  5. In conjunction with products arising from the use of this material,
+     there shall be no use of the name of the Yale University nor of any
+     adaptation thereof in any advertising, promotional, or sales literature
+     without prior written consent from Yale in each case.
+
+Parts of the Orbit compiler are marked "Copyright (c) 1985 David Kranz".
+
+T's foreign-code loader in sys/unix_sparc.t, which the SPARC build compiles,
+was written by Dorab Patel at UCLA. Its copy in sys/unix_bsd4_2.t carries this
+notice:
+
+  Copyright Dorab Patel (C) 1984, 1986, 1987, 1988
+  Permission is given to distribute this software free to anyone
+  using it for a non-commercial purpose as long as the copyright notice
+  is maintained.
+
+Libraries linked into the builds
+================================
+
+- t.elf links newlib (https://sourceware.org/newlib/), whose parts are under
+  the BSD-style licenses listed in newlib's COPYING.NEWLIB, and LLVM's
+  compiler-rt builtins (Apache License 2.0 with LLVM Exceptions).
+- The emulator links softfloat-pure (https://github.com/HarryR/softfloat-pure,
+  Apache License 2.0), based on Berkeley SoftFloat (BSD 3-Clause), and the
+  Rust crates in emulator/Cargo.lock and emulator/web/Cargo.lock, under their
+  own licenses.
+- The `web` output includes xterm.js and @xterm/addon-fit
+  (https://github.com/xtermjs/xterm.js, MIT License).
+
+The build also runs, without redistributing them, NetBSD 11.1 for SPARC, QEMU,
+and GNU binutils 2.30.

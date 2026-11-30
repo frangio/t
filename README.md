@@ -131,3 +131,7 @@ nix develop
 | `.#web` / `.#web-wasm` | Static browser app bundling `t.elf`, the WebAssembly emulator, and `xterm.js`. |
 | `legacyPackages.<system>.t-sparc-sunos` | Prebuilt 1993 SunOS `st`, NetBSD VM image, and `.run` helper to evaluate T forms in a Nix derivation. |
 | `legacyPackages.<system>.t-sparc-linux` | SPARC Linux build stages plus `.run` helper to evaluate T forms in a Nix derivation. |
+
+## License
+
+This repository's own code is under the [MIT License](LICENSE). T 3.1 itself, which the build fetches and which `t.elf` contains, is from the T Project at Yale University and is under its own terms; see [NOTICE](NOTICE) for those and for the other third-party code in the builds.
