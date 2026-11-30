@@ -67,24 +67,6 @@ The repository is organized into three parts:
 - **`t-sparc-linux/`** — Strips precompiled objects from the 1993 archive, patches the `.t` sources for Linux, compiles them using `t-sparc-sunos`, and cross-links the resulting T heap snapshot with a minimal SPARCv8 Linux C runtime into `t.elf`.
 - **`sparc-emulator/`** — A SPARCv8 Linux user-mode emulator in Rust implementing the integer CPU, IEEE 754 FPU, register-window traps, signals, and Linux syscalls needed by `t.elf`. It runs either as a native CLI binary (also used on macOS to bootstrap and run `t.elf` in place of Linux-only `qemu-sparc`) or compiled to WebAssembly (`sparc-emulator/web/`) with an in-memory filesystem and cooked TTY wired up to `xterm.js`.
 
-```text
-t3.1-cag.tar (Feb 1993)
- ├── sparc.tar.Z ──► st (1993 SunOS 4 binary, run on NetBSD/SPARC via QEMU)
- │                    │
- └── risc_sources.tar.Z + linux.patch
-                      ▼
-        Pass 1: compile .t sources & cold-link runtime ──► new-aout.o
-                                                               │ (+ Linux C shim)
-                                                               ▼
-                                                            new.elf
-                                                               │ (qemu-sparc / sparc-emulator: load Orbit & snapshot locales)
-                                                               ▼
-                                                            t-aout.o
-                                                               │ (+ Linux C shim)
-                                                               ▼
-                                                             t.elf ──► qemu-sparc / sparc-emulator / WebAssembly
-```
-
 ## How the Build Works
 
 ### Two-Pass Bootstrap (`new.elf` → `t.elf`)
