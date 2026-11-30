@@ -6,7 +6,9 @@ mod tty;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use emulator::{Errno, Host, Machine, OpenFlags, SIGINT, SIGQUIT, SignalSet, Stat, Stop, errno::*};
+use sparc_emulator::{
+    Errno, Host, Machine, OpenFlags, SIGINT, SIGQUIT, SignalSet, Stat, Stop, errno::*,
+};
 use tty::Tty;
 use wasm_bindgen::prelude::*;
 

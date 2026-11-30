@@ -9,7 +9,7 @@ description = "T in a web page, on the emulator compiled to WebAssembly"
 crate-type = ["cdylib"]
 
 [dependencies]
-emulator = { path = ".." }
+sparc-emulator = { path = ".." }
 # The version of nixpkgs' wasm-bindgen-cli, which must match.
 wasm-bindgen = "=0.2.121"
 

@@ -1,7 +1,7 @@
 //! Runs a SPARC Linux executable, such as t.elf, with the host's files and
 //! standard streams.
 //!
-//!   emulator [--trace FILE] PROGRAM [ARG...]
+//!   sparc-emulator [--trace FILE] PROGRAM [ARG...]
 //!
 //! --trace writes the processor state before each instruction, in the
 //! format of qemu-sparc's `-one-insn-per-tb -d cpu`.
@@ -17,7 +17,9 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::time::Instant;
 
-use emulator::{Errno, Host, Machine, OpenFlags, SIGINT, SIGQUIT, SignalSet, Stat, Stop, errno::*};
+use sparc_emulator::{
+    Errno, Host, Machine, OpenFlags, SIGINT, SIGQUIT, SignalSet, Stat, Stop, errno::*,
+};
 
 /// The signals the emulator passes on to the program, from Ctrl-C and Ctrl-\.
 const FORWARDED: [libc::c_int; 2] = [libc::SIGINT, libc::SIGQUIT];
@@ -307,7 +309,7 @@ fn main() -> ExitCode {
         args.drain(..2);
     }
     let Some(program) = args.first() else {
-        fail("usage: emulator [--trace FILE] PROGRAM [ARG...]")
+        fail("usage: sparc-emulator [--trace FILE] PROGRAM [ARG...]")
     };
     let image = fs::read(program).unwrap_or_else(|e| fail(&format!("{}: {e}", program.display())));
 
@@ -347,7 +349,7 @@ fn main() -> ExitCode {
             Stop::BudgetUsed | Stop::NeedInput => {}
             Stop::Killed(signal) => return ExitCode::from(128 + signal as u8),
             Stop::Fault { trap, pc } => {
-                eprintln!("emulator: {trap:?} at pc {pc:08x}\n{}", machine.registers());
+                eprintln!("sparc-emulator: {trap:?} at pc {pc:08x}\n{}", machine.registers());
                 return ExitCode::from(139);
             }
         }
@@ -355,6 +357,6 @@ fn main() -> ExitCode {
 }
 
 fn fail(message: &str) -> ! {
-    eprintln!("emulator: {message}");
+    eprintln!("sparc-emulator: {message}");
     std::process::exit(127)
 }

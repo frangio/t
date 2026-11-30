@@ -48,10 +48,10 @@ Libraries linked into the builds
 - t.elf links newlib (https://sourceware.org/newlib/), whose parts are under
   the BSD-style licenses listed in newlib's COPYING.NEWLIB, and LLVM's
   compiler-rt builtins (Apache License 2.0 with LLVM Exceptions).
-- The emulator links softfloat-pure (https://github.com/HarryR/softfloat-pure,
+- sparc-emulator links softfloat-pure (https://github.com/HarryR/softfloat-pure,
   Apache License 2.0), based on Berkeley SoftFloat (BSD 3-Clause), and the
-  Rust crates in emulator/Cargo.lock and emulator/web/Cargo.lock, under their
-  own licenses.
+  Rust crates in sparc-emulator/Cargo.lock and sparc-emulator/web/Cargo.lock,
+  under their own licenses.
 - The `web` output includes xterm.js and @xterm/addon-fit
   (https://github.com/xtermjs/xterm.js, MIT License).
 

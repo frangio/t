@@ -65,7 +65,7 @@ let
     };
 
   # Same derivation-builder interface as `t-sparc-sunos.run`, running a SPARC
-  # Linux T binary via `runner` (qemu-sparc on Linux, emulator on Darwin).
+  # Linux T binary via `runner` (qemu-sparc on Linux, sparc-emulator on Darwin).
   mkRunner =
     drv: exe:
     {

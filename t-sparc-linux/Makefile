@@ -65,13 +65,13 @@ build:
 check: build/t.elf
 	sh ../tools/test-repl.sh qemu-sparc $(abspath build/t.elf)
 
-# The same test with our emulator in place of qemu-sparc.
-check-emulator: build/t.elf
-	cargo build --release --manifest-path ../emulator/Cargo.toml
-	sh ../tools/test-repl.sh $(abspath ../emulator/target/release/emulator) $(abspath build/t.elf)
+# The same test with sparc-emulator in place of qemu-sparc.
+check-sparc-emulator: build/t.elf
+	cargo build --release --manifest-path ../sparc-emulator/Cargo.toml
+	sh ../tools/test-repl.sh $(abspath ../sparc-emulator/target/release/sparc-emulator) $(abspath build/t.elf)
 
 clean:
 	rm -rf build
 
-.PHONY: check check-emulator clean
+.PHONY: check check-sparc-emulator clean
 .DELETE_ON_ERROR:

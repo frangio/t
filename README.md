@@ -20,11 +20,11 @@ Or from a local checkout (replace `.` with `github:frangio/t` in any command bel
 nix run
 ```
 
-On Linux, the default package runs `t.elf` under `qemu-sparc`; on macOS, where QEMU has no Linux user-mode emulation, it uses this repository's Rust SPARCv8 `emulator`. On Linux, you can also run `t.elf` through the Rust emulator directly:
+On Linux, the default package runs `t.elf` under `qemu-sparc`; on macOS, where QEMU has no Linux user-mode emulation, it uses `sparc-emulator`. On Linux, you can also run `t.elf` through `sparc-emulator` directly:
 
 ```sh
 nix build .#t-elf
-nix run .#emulator -- ./result/t.elf
+nix run .#sparc-emulator -- ./result/t.elf
 ```
 
 Build and serve the browser version (WebAssembly + `xterm.js`, with files persisted in `localStorage`):
@@ -65,7 +65,7 @@ The repository is organized into three parts:
 
 - **`t-sparc-sunos/`** — Runs Yale's prebuilt 1993 SunOS `st` binary inside a NetBSD 11.1 SPARC VM (`qemu-system-sparc`) via NetBSD's `COMPAT_SUNOS` emulation. Because T executes dynamically compiled code in heap memory allocated with SunOS `break(2)`, the VM loads a small kernel module (`netbsd/sunos_brk`) that marks `break(2)` pages executable. This VM is only used during the build; the finished `t.elf` retains no dependency on NetBSD or `st`.
 - **`t-sparc-linux/`** — Strips precompiled objects from the 1993 archive, patches the `.t` sources for Linux, compiles them using `t-sparc-sunos`, and cross-links the resulting T heap snapshot with a minimal SPARCv8 Linux C runtime into `t.elf`.
-- **`emulator/`** — A SPARCv8 Linux user-mode emulator in Rust implementing the integer CPU, IEEE 754 FPU, register-window traps, signals, and Linux syscalls needed by `t.elf`. It runs either as a native CLI binary (also used on macOS to bootstrap and run `t.elf` in place of Linux-only `qemu-sparc`) or compiled to WebAssembly (`emulator/web/`) with an in-memory filesystem and cooked TTY wired up to `xterm.js`.
+- **`sparc-emulator/`** — A SPARCv8 Linux user-mode emulator in Rust implementing the integer CPU, IEEE 754 FPU, register-window traps, signals, and Linux syscalls needed by `t.elf`. It runs either as a native CLI binary (also used on macOS to bootstrap and run `t.elf` in place of Linux-only `qemu-sparc`) or compiled to WebAssembly (`sparc-emulator/web/`) with an in-memory filesystem and cooked TTY wired up to `xterm.js`.
 
 ```text
 t3.1-cag.tar (Feb 1993)
@@ -77,12 +77,12 @@ t3.1-cag.tar (Feb 1993)
                                                                │ (+ Linux C shim)
                                                                ▼
                                                             new.elf
-                                                               │ (qemu-sparc / emulator: load Orbit & snapshot locales)
+                                                               │ (qemu-sparc / sparc-emulator: load Orbit & snapshot locales)
                                                                ▼
                                                             t-aout.o
                                                                │ (+ Linux C shim)
                                                                ▼
-                                                             t.elf ──► qemu-sparc / Rust CLI / WebAssembly
+                                                             t.elf ──► qemu-sparc / sparc-emulator / WebAssembly
 ```
 
 ## How the Build Works
@@ -94,11 +94,11 @@ T's offline linker and heap dumper write frozen heaps as SunOS `a.out` object fi
 Following Yale's build script (`comp/build/sparcbuild.t`), producing `t.elf` takes two passes through an intermediate compiler-less executable (`new.elf`):
 
 1. **Cold-linking the base runtime (`new.elf`):** In a running T system, subsystems live in separate first-class namespaces (*locales*)—`t-implementation-env` for runtime internals, `standard-env` and `user-env` for the REPL, `orbit-env` for the compiler, plus `suspend-env` and Scheme mode. T's offline bootstrap linker (`link/linker.t`) can only resolve symbols into a single flat table (`t-implementation-env`). Pass 1 compiles all `.t` sources under `t-sparc-sunos` and cold-links the runtime objects into `new-aout.o`—just enough for `new.elf` to boot on SPARC Linux with working `make-locale` and `load`.
-2. **Snapshotting the full system (`t.elf`):** Pass 2 runs `new.elf` (`load-and-suspend-system`, under `qemu-sparc` on Linux or `emulator` on macOS), constructs the full locale hierarchy, loads the compiled Orbit `.so` modules into `orbit-env`, and snapshots all top-level environments out to `t-aout.o`, which is then linked with the Linux runtime into `t.elf`.
+2. **Snapshotting the full system (`t.elf`):** Pass 2 runs `new.elf` (`load-and-suspend-system`, under `qemu-sparc` on Linux or `sparc-emulator` on macOS), constructs the full locale hierarchy, loads the compiled Orbit `.so` modules into `orbit-env`, and snapshots all top-level environments out to `t-aout.o`, which is then linked with the Linux runtime into `t.elf`.
 
 ### Porting T to SPARC Linux
 
-T and its C helpers rely on standard C library and math routines (`printf`, `sscanf`, `malloc`, `libm`). Neither of the common Linux C libraries fits 32-bit SPARCv8 well here: `musl` has no SPARC port, and `glibc` dropped plain SPARCv8 while pulling in threads, TLS, and a broad Linux syscall surface at startup. Instead, the build uses `newlib` on a freestanding `sparc-none-elf` toolchain, which expects only a handful of basic OS primitives (`read`, `write`, `open`, `sbrk`, `_exit`), keeping `t.elf` small and straightforward for `emulator/` to run.
+T and its C helpers rely on standard C library and math routines (`printf`, `sscanf`, `malloc`, `libm`). Neither of the common Linux C libraries fits 32-bit SPARCv8 well here: `musl` has no SPARC port, and `glibc` dropped plain SPARCv8 while pulling in threads, TLS, and a broad Linux syscall surface at startup. Instead, the build uses `newlib` on a freestanding `sparc-none-elf` toolchain, which expects only a handful of basic OS primitives (`read`, `write`, `open`, `sbrk`, `_exit`), keeping `t.elf` small and straightforward for `sparc-emulator/` to run.
 
 The C and assembly shim in `t-sparc-linux/runtime/` supplies those primitives, process startup, signal trampolines, and the legacy SunOS entry points T calls directly. As a result, nearly all of Yale's 1993 `.t` sources compile unmodified; `t-sparc-linux/linux.patch` touches only three files under `sys/`:
 
@@ -108,7 +108,7 @@ The C and assembly shim in `t-sparc-linux/runtime/` supplies those primitives, p
 
 ## Development and Flake Outputs
 
-Run the end-to-end REPL test suite (`tools/test-repl.sh`), testing both `qemu-sparc` and `emulator` on Linux and `emulator` on macOS:
+Run the end-to-end REPL test suite (`tools/test-repl.sh`), testing both `qemu-sparc` and `sparc-emulator` on Linux and `sparc-emulator` on macOS:
 
 ```sh
 nix flake check
@@ -122,12 +122,12 @@ nix develop
 
 | Flake Output | Description |
 | :--- | :--- |
-| `.#t` *(default)* | Shell wrapper that runs `t.elf` (under `qemu-sparc` on Linux, or `emulator` on macOS). |
+| `.#t` *(default)* | Shell wrapper that runs `t.elf` (under `qemu-sparc` on Linux, or `sparc-emulator` on macOS). |
 | `.#t-elf` | Standalone 32-bit SPARCv8 Linux executable (C shim + T runtime + Orbit). |
 | `.#t-system` | Compiled `.so` objects and cold-linked `new-aout.o` built by `t-sparc-sunos`. |
 | `.#t-new` | Intermediate SPARC Linux executable (`new.elf`: C shim + T runtime, without Orbit). |
 | `.#t-image` | Full heap snapshot (`t-aout.o`) produced by loading Orbit into `new.elf`. |
-| `.#emulator` | Native Rust SPARCv8 Linux user-mode CLI emulator (`emulator/`). |
+| `.#sparc-emulator` | Native Rust SPARCv8 Linux user-mode CLI emulator (`sparc-emulator/`). |
 | `.#web` / `.#web-wasm` | Static browser app bundling `t.elf`, the WebAssembly emulator, and `xterm.js`. |
 | `legacyPackages.<system>.t-sparc-sunos` | Prebuilt 1993 SunOS `st`, NetBSD VM image, and `.run` helper to evaluate T forms in a Nix derivation. |
 | `legacyPackages.<system>.t-sparc-linux` | SPARC Linux build stages plus `.run` helper to evaluate T forms in a Nix derivation. |

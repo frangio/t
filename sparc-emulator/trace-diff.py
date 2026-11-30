@@ -1,6 +1,6 @@
 """Find where the emulator and qemu-sparc first disagree.
 
-    emulator --trace e.log t.elf < input
+    sparc-emulator --trace e.log t.elf < input
     qemu-sparc -one-insn-per-tb -d cpu,nochain t.elf < input 2> q.log
     python3 trace-diff.py e.log q.log
 

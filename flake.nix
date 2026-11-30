@@ -34,12 +34,12 @@
           sparc-tar = t31-file "sparc.tar.Z";
           sources-tar = t31-file "risc_sources.tar.Z";
 
-          emulator = pkgs.rustPlatform.buildRustPackage {
-            pname = "emulator";
+          sparc-emulator = pkgs.rustPlatform.buildRustPackage {
+            pname = "sparc-emulator";
             version = "0.1.0";
-            src = ./emulator;
+            src = ./sparc-emulator;
             cargoLock = {
-              lockFile = ./emulator/Cargo.lock;
+              lockFile = ./sparc-emulator/Cargo.lock;
               allowBuiltinFetchGit = true;
             };
           };
@@ -52,7 +52,11 @@
               sources-tar
               t-sparc-sunos
               ;
-            runner = if isLinux then "${pkgs.qemu-user}/bin/qemu-sparc" else "${emulator}/bin/emulator";
+            runner =
+              if isLinux then
+                "${pkgs.qemu-user}/bin/qemu-sparc"
+              else
+                "${sparc-emulator}/bin/sparc-emulator";
           };
           inherit (t-sparc-linux)
             t-system
@@ -66,18 +70,18 @@
             pname = "t-web-wasm";
             version = "0.1.0";
             src = pkgs.lib.fileset.toSource {
-              root = ./emulator;
+              root = ./sparc-emulator;
               fileset = pkgs.lib.fileset.unions [
-                ./emulator/Cargo.toml
-                ./emulator/src
-                ./emulator/web/Cargo.toml
-                ./emulator/web/Cargo.lock
-                ./emulator/web/src
+                ./sparc-emulator/Cargo.toml
+                ./sparc-emulator/src
+                ./sparc-emulator/web/Cargo.toml
+                ./sparc-emulator/web/Cargo.lock
+                ./sparc-emulator/web/src
               ];
             };
             cargoRoot = "web";
             cargoDeps = pkgs.rustPlatform.importCargoLock {
-              lockFile = ./emulator/web/Cargo.lock;
+              lockFile = ./sparc-emulator/web/Cargo.lock;
               allowBuiltinFetchGit = true;
             };
             nativeBuildInputs = [
@@ -116,13 +120,13 @@
             mkdir $out
             install -m644 -t $out ${web-wasm}/* ${t-elf}/t.elf \
               ${xterm}/css/xterm.css ${xterm}/lib/xterm.mjs ${xterm-addon-fit}/lib/addon-fit.mjs
-            install -m644 ${./emulator/web/index.html} $out/index.html
-            install -m644 ${./emulator/web/main.js} $out/main.js
+            install -m644 ${./sparc-emulator/web/index.html} $out/index.html
+            install -m644 ${./sparc-emulator/web/main.js} $out/main.js
           '';
         in
         {
           packages = {
-            inherit t-system t-new t-image t-elf t emulator web-wasm web;
+            inherit t-system t-new t-image t-elf t sparc-emulator web-wasm web;
             default = t;
           };
 
@@ -138,8 +142,8 @@
             '';
           }
           // pkgs.lib.optionalAttrs isLinux {
-            repl-emulator = pkgs.runCommand "t-test-repl-emulator" { } ''
-              sh ${./tools/test-repl.sh} ${emulator}/bin/emulator ${t-elf}/t.elf
+            repl-sparc-emulator = pkgs.runCommand "t-test-repl-sparc-emulator" { } ''
+              sh ${./tools/test-repl.sh} ${sparc-emulator}/bin/sparc-emulator ${t-elf}/t.elf
               touch $out
             '';
           };
