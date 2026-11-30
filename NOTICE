@@ -52,8 +52,6 @@ Libraries linked into the builds
   Apache License 2.0), based on Berkeley SoftFloat (BSD 3-Clause), and the
   Rust crates in sparc-emulator/Cargo.lock and sparc-emulator/web/Cargo.lock,
   under their own licenses.
-- The `web` output includes xterm.js and @xterm/addon-fit
-  (https://github.com/xtermjs/xterm.js, MIT License).
 
 The build also runs, without redistributing them, NetBSD 11.1 for SPARC, QEMU,
 and GNU binutils 2.30.

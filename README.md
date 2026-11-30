@@ -27,7 +27,7 @@ nix build .#t-elf
 nix run .#sparc-emulator -- ./result/t.elf
 ```
 
-Build and serve the browser version (WebAssembly + `xterm.js`, with files persisted in `localStorage`):
+Build and serve the browser version (WebAssembly with a plain input field, with files persisted in `localStorage`):
 
 ```sh
 nix build .#web
@@ -65,7 +65,7 @@ The repository is organized into three parts:
 
 - **`t-sparc-sunos/`** — Runs Yale's prebuilt 1993 SunOS `st` binary inside a NetBSD 11.1 SPARC VM (`qemu-system-sparc`) via NetBSD's `COMPAT_SUNOS` emulation. Because T executes dynamically compiled code in heap memory allocated with SunOS `break(2)`, the VM loads a small kernel module (`netbsd/sunos_brk`) that marks `break(2)` pages executable. This VM is only used during the build; the finished `t.elf` retains no dependency on NetBSD or `st`.
 - **`t-sparc-linux/`** — Strips precompiled objects from the 1993 archive, patches the `.t` sources for Linux, compiles them using `t-sparc-sunos`, and cross-links the resulting T heap snapshot with a minimal SPARCv8 Linux C runtime into `t.elf`.
-- **`sparc-emulator/`** — A SPARCv8 Linux user-mode emulator in Rust implementing the integer CPU, IEEE 754 FPU, register-window traps, signals, and Linux syscalls needed by `t.elf`. It runs either as a native CLI binary (also used on macOS to bootstrap and run `t.elf` in place of Linux-only `qemu-sparc`) or compiled to WebAssembly (`sparc-emulator/web/`) with an in-memory filesystem and cooked TTY wired up to `xterm.js`.
+- **`sparc-emulator/`** — A SPARCv8 Linux user-mode emulator in Rust implementing the integer CPU, IEEE 754 FPU, register-window traps, signals, and Linux syscalls needed by `t.elf`. It runs either as a native CLI binary (also used on macOS to bootstrap and run `t.elf` in place of Linux-only `qemu-sparc`) or compiled to WebAssembly (`sparc-emulator/web/`) with an in-memory filesystem and a cooked TTY wired up to a plain web page with an input field.
 
 ## How the Build Works
 
@@ -110,7 +110,7 @@ nix develop
 | `.#t-new` | Intermediate SPARC Linux executable (`new.elf`: C shim + T runtime, without Orbit). |
 | `.#t-image` | Full heap snapshot (`t-aout.o`) produced by loading Orbit into `new.elf`. |
 | `.#sparc-emulator` | Native Rust SPARCv8 Linux user-mode CLI emulator (`sparc-emulator/`). |
-| `.#web` / `.#web-wasm` | Static browser app bundling `t.elf`, the WebAssembly emulator, and `xterm.js`. |
+| `.#web` / `.#web-wasm` | Static browser app bundling `t.elf` and the WebAssembly emulator. |
 | `legacyPackages.<system>.t-sparc-sunos` | Prebuilt 1993 SunOS `st`, NetBSD VM image, and `.run` helper to evaluate T forms in a Nix derivation. |
 | `legacyPackages.<system>.t-sparc-linux` | SPARC Linux build stages plus `.run` helper to evaluate T forms in a Nix derivation. |
 

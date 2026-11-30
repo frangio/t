@@ -107,19 +107,9 @@
             '';
           };
 
-          xterm = pkgs.fetchzip {
-            url = "https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz";
-            hash = "sha256-zvXw/gCBNx2oHI7qQTVrFJs4ulvNdduRgk+c+RIgsoE=";
-          };
-          xterm-addon-fit = pkgs.fetchzip {
-            url = "https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-0.11.0.tgz";
-            hash = "sha256-W7UvELD7qWafLVdLSCK8/ijEgf8eltSqIf4u2ze8fhM=";
-          };
-
           web = pkgs.runCommand "t-web-3.1" { } ''
             mkdir $out
-            install -m644 -t $out ${web-wasm}/* ${t-elf}/t.elf \
-              ${xterm}/css/xterm.css ${xterm}/lib/xterm.mjs ${xterm-addon-fit}/lib/addon-fit.mjs
+            install -m644 -t $out ${web-wasm}/* ${t-elf}/t.elf
             install -m644 ${./sparc-emulator/web/index.html} $out/index.html
             install -m644 ${./sparc-emulator/web/main.js} $out/main.js
           '';
