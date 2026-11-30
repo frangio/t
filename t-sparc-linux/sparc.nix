@@ -14,20 +14,23 @@ import pkgs.path {
   config.allowUnsupportedSystem = true;
 
   overlays = [
-    (final: prev: {
-      # Avoid pulling in libc++ and libunwind, which do not build for sparc-none-elf.
-      llvmPackages = prev.llvmPackages // {
-        clang = prev.llvmPackages.clangNoLibcxx;
-      };
-
-      newlib = prev.newlib.overrideAttrs (old: {
-        # Skip libgloss, which fails to build with Clang for SPARC.
-        buildFlags = [ "all-target-newlib" ];
-        installTargets = [ "install-target-newlib" ];
-        env = (old.env or { }) // {
-          NIX_CFLAGS_COMPILE = "-Wno-error=implicit-function-declaration -Wno-error=int-conversion";
+    (
+      final: prev:
+      prev.lib.optionalAttrs prev.stdenv.targetPlatform.isSparc {
+        # Avoid pulling in libc++ and libunwind, which do not build for sparc-none-elf.
+        llvmPackages = prev.llvmPackages // {
+          clang = prev.llvmPackages.clangNoLibcxx;
         };
-      });
-    })
+
+        newlib = prev.newlib.overrideAttrs (old: {
+          # Skip libgloss, which fails to build with Clang for SPARC.
+          buildFlags = [ "all-target-newlib" ];
+          installTargets = [ "install-target-newlib" ];
+          env = (old.env or { }) // {
+            NIX_CFLAGS_COMPILE = "-Wno-error=implicit-function-declaration -Wno-error=int-conversion";
+          };
+        });
+      }
+    )
   ];
 }

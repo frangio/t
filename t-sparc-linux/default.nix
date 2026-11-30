@@ -1,10 +1,11 @@
-# T 3.1 rebuilt from source for 32-bit SPARC Linux (`t.elf`), runnable directly
-# under qemu-sparc (`t` for interactive/CLI use, `run` for Nix derivations).
+# T 3.1 rebuilt from source for 32-bit SPARC Linux (`t.elf`), with `t` for
+# interactive/CLI use and `run` for Nix derivations.
 {
   pkgs,
   sparc-tar,
   sources-tar,
   t-sparc-sunos,
+  runner ? "${pkgs.qemu-user}/bin/qemu-sparc",
 }:
 let
   sparc = import ./sparc.nix { inherit pkgs; };
@@ -64,7 +65,7 @@ let
     };
 
   # Same derivation-builder interface as `t-sparc-sunos.run`, running a SPARC
-  # Linux T binary directly under qemu-sparc.
+  # Linux T binary via `runner` (qemu-sparc on Linux, emulator on Darwin).
   mkRunner =
     drv: exe:
     {
@@ -84,7 +85,7 @@ let
       cp ${drv}/${exe} .t/t
       : > build.log
       run_t() {
-        echo "$1 (exit)" | ${pkgs.qemu-user}/bin/qemu-sparc .t/t -h ${toString heap} > .t/log 2>&1 || { cat .t/log; exit 1; }
+        echo "$1 (exit)" | ${runner} .t/t -h ${toString heap} > .t/log 2>&1 || { cat .t/log; exit 1; }
         cat .t/log >> build.log
         if grep '^\*\* Error' .t/log; then exit 1; fi
       }
@@ -112,9 +113,8 @@ let
     '';
   };
 
-  # Pass 2: link new-aout.o with the Linux runtime, then run it under
-  # qemu-sparc to load the compiled Orbit compiler and suspend the full image
-  # (t-aout.o).
+  # Pass 2: link new-aout.o with the Linux runtime, then run it to load the
+  # compiled Orbit compiler and suspend the full image (t-aout.o).
   t-new = (link-t "t-new" "${t-system}/tsystem/new-aout.o").overrideAttrs {
     disallowedRequisites = [
       sparc-tar
@@ -146,7 +146,7 @@ let
   };
 
   t = pkgs.writeShellScriptBin "t" ''
-    exec ${pkgs.qemu-user}/bin/qemu-sparc ${t-elf}/t.elf "$@"
+    exec ${runner} ${t-elf}/t.elf "$@"
   '';
 in
 {

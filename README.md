@@ -6,15 +6,15 @@ This repository builds T 3.1 and Orbit from the 1993 sources into `t.elf`, a sta
 
 ## Running T
 
-The build is packaged as a Nix flake for `x86_64-linux` and `aarch64-linux`.
+The build is packaged as a Nix flake for `x86_64-linux`, `aarch64-linux`, and `aarch64-darwin`.
 
-Start an interactive T 3.1 REPL under `qemu-sparc`:
+Start an interactive T 3.1 REPL (`qemu-sparc` on Linux, or the Rust `emulator` on macOS):
 
 ```sh
 nix run
 ```
 
-Run `t.elf` with this repository's Rust SPARCv8 emulator instead of QEMU:
+Run `t.elf` directly with this repository's Rust SPARCv8 emulator:
 
 ```sh
 nix build .#t-elf
@@ -71,7 +71,7 @@ t3.1-cag.tar (Feb 1993)
                                                                │ (+ Linux C shim)
                                                                ▼
                                                             new.elf
-                                                               │ (qemu-sparc: load Orbit & snapshot locales)
+                                                               │ (load Orbit & snapshot locales)
                                                                ▼
                                                             t-aout.o
                                                                │ (+ Linux C shim)
@@ -88,7 +88,7 @@ T's offline linker and heap dumper write frozen heaps as SunOS `a.out` object fi
 Following Yale's build script (`comp/build/sparcbuild.t`), producing `t.elf` takes two passes through an intermediate compiler-less executable (`new.elf`):
 
 1. **Cold-linking the base runtime (`new.elf`):** In a running T system, subsystems live in separate first-class namespaces (*locales*)—`t-implementation-env` for runtime internals, `standard-env` and `user-env` for the REPL, `orbit-env` for the compiler, plus `suspend-env` and Scheme mode. T's offline bootstrap linker (`link/linker.t`) can only resolve symbols into a single flat table (`t-implementation-env`). Pass 1 compiles all `.t` sources under `t-sparc-sunos` and cold-links the runtime objects into `new-aout.o`—just enough for `new.elf` to boot on SPARC Linux with working `make-locale` and `load`.
-2. **Snapshotting the full system (`t.elf`):** Pass 2 runs `new.elf` under `qemu-sparc` (`load-and-suspend-system`), constructs the full locale hierarchy, loads the compiled Orbit `.so` modules into `orbit-env`, and snapshots all top-level environments out to `t-aout.o`, which is then linked with the Linux runtime into `t.elf`.
+2. **Snapshotting the full system (`t.elf`):** Pass 2 runs `new.elf` (`load-and-suspend-system`, under `qemu-sparc` on Linux or `emulator` on macOS), constructs the full locale hierarchy, loads the compiled Orbit `.so` modules into `orbit-env`, and snapshots all top-level environments out to `t-aout.o`, which is then linked with the Linux runtime into `t.elf`.
 
 ### Porting T to SPARC Linux
 
@@ -102,13 +102,13 @@ The C and assembly shim in `t-sparc-linux/runtime/` supplies those primitives, p
 
 ## Development and Flake Outputs
 
-Run the end-to-end REPL test suite (`tools/test-repl.sh`) against both `qemu-sparc` and the Rust emulator:
+Run the end-to-end REPL test suite (`tools/test-repl.sh`):
 
 ```sh
 nix flake check
 ```
 
-Enter a development shell with the SPARCv8 cross-toolchain, `aout-objcopy`, `qemu-sparc`, and Rust tools (without triggering the NetBSD bootstrap build):
+Enter a development shell with the SPARCv8 cross-toolchain, `aout-objcopy`, and Rust tools (plus `qemu-sparc` on Linux), without triggering the NetBSD bootstrap build:
 
 ```sh
 nix develop
@@ -116,7 +116,7 @@ nix develop
 
 | Flake Output | Description |
 | :--- | :--- |
-| `.#t` *(default)* | Shell wrapper that runs `t.elf` under `qemu-sparc`. |
+| `.#t` *(default)* | Shell wrapper that runs `t.elf` (under `qemu-sparc` on Linux, or `emulator` on macOS). |
 | `.#t-elf` | Standalone 32-bit SPARCv8 Linux executable (C shim + T runtime + Orbit). |
 | `.#t-system` | Compiled `.so` objects and cold-linked `new-aout.o` built by `t-sparc-sunos`. |
 | `.#t-new` | Intermediate SPARC Linux executable (`new.elf`: C shim + T runtime, without Orbit). |
@@ -124,4 +124,4 @@ nix develop
 | `.#emulator` | Native Rust SPARCv8 Linux user-mode CLI emulator (`emulator/`). |
 | `.#web` / `.#web-wasm` | Static browser app bundling `t.elf`, the WebAssembly emulator, and `xterm.js`. |
 | `legacyPackages.<system>.t-sparc-sunos` | Prebuilt 1993 SunOS `st`, NetBSD VM image, and `.run` helper to evaluate T forms in a Nix derivation. |
-| `legacyPackages.<system>.t-sparc-linux` | SPARC Linux build stages plus `.run` helper to evaluate T forms under `qemu-sparc` in a Nix derivation. |
+| `legacyPackages.<system>.t-sparc-linux` | SPARC Linux build stages plus `.run` helper to evaluate T forms in a Nix derivation. |

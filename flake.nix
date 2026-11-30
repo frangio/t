@@ -9,12 +9,14 @@
       forSystems = nixpkgs.lib.genAttrs [
         "x86_64-linux"
         "aarch64-linux"
+        "aarch64-darwin"
       ];
 
       perSystem = forSystems (
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
+          inherit (pkgs.stdenv.hostPlatform) isLinux;
 
           # The February 1993 T 3.1 distribution (SunOS/SPARC binaries and RISC sources).
           t31 = pkgs.fetchurl {
@@ -32,23 +34,6 @@
           sparc-tar = t31-file "sparc.tar.Z";
           sources-tar = t31-file "risc_sources.tar.Z";
 
-          t-sparc-sunos = import ./t-sparc-sunos { inherit pkgs sparc-tar; };
-          t-sparc-linux = import ./t-sparc-linux {
-            inherit
-              pkgs
-              sparc-tar
-              sources-tar
-              t-sparc-sunos
-              ;
-          };
-          inherit (t-sparc-linux)
-            t-system
-            t-new
-            t-image
-            t-elf
-            t
-            ;
-
           emulator = pkgs.rustPlatform.buildRustPackage {
             pname = "emulator";
             version = "0.1.0";
@@ -58,6 +43,24 @@
               allowBuiltinFetchGit = true;
             };
           };
+
+          t-sparc-sunos = import ./t-sparc-sunos { inherit pkgs sparc-tar; };
+          t-sparc-linux = import ./t-sparc-linux {
+            inherit
+              pkgs
+              sparc-tar
+              sources-tar
+              t-sparc-sunos
+              ;
+            runner = if isLinux then "${pkgs.qemu-user}/bin/qemu-sparc" else "${emulator}/bin/emulator";
+          };
+          inherit (t-sparc-linux)
+            t-system
+            t-new
+            t-image
+            t-elf
+            t
+            ;
 
           web-wasm = pkgs.stdenv.mkDerivation {
             pname = "t-web-wasm";
@@ -133,7 +136,8 @@
               sh ${./tools/test-repl.sh} ${t}/bin/t
               touch $out
             '';
-
+          }
+          // pkgs.lib.optionalAttrs isLinux {
             repl-emulator = pkgs.runCommand "t-test-repl-emulator" { } ''
               sh ${./tools/test-repl.sh} ${emulator}/bin/emulator ${t-elf}/t.elf
               touch $out
@@ -143,12 +147,14 @@
           devShells.default = t-elf.overrideAttrs (old: {
             # Omit T_IMAGE so `nix develop` does not trigger the NetBSD bootstrap build.
             env = removeAttrs old.env [ "T_IMAGE" ];
-            nativeBuildInputs = old.nativeBuildInputs ++ [
-              pkgs.qemu-user
-              pkgs.cargo
-              pkgs.rustc
-              pkgs.stdenv.cc
-            ];
+            nativeBuildInputs =
+              old.nativeBuildInputs
+              ++ pkgs.lib.optionals isLinux [ pkgs.qemu-user ]
+              ++ [
+                pkgs.cargo
+                pkgs.rustc
+                pkgs.stdenv.cc
+              ];
           });
         }
       );
