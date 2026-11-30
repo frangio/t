@@ -5,7 +5,7 @@ below.
 T 3.1
 =====
 
-t-sparc-linux/linux.patch modifies, and t.elf and the `web` output contain,
+t-sparc-linux/linux.patch modifies, and t.elf and the `site` output contain,
 T 3.1 from the T Project at Yale (t3.1-cag.tar, fetched at build time). Its
 sources carry this notice:
 

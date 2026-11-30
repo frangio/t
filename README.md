@@ -30,7 +30,7 @@ nix run .#sparc-emulator -- ./result/t.elf
 Build and serve the browser version (WebAssembly with a plain input field, with files persisted in `localStorage`):
 
 ```sh
-nix build .#web
+nix build .#site
 python3 -m http.server -d result 8000
 ```
 
@@ -110,7 +110,7 @@ nix develop
 | `.#t-new` | Intermediate SPARC Linux executable (`new.elf`: C shim + T runtime, without Orbit). |
 | `.#t-image` | Full heap snapshot (`t-aout.o`) produced by loading Orbit into `new.elf`. |
 | `.#sparc-emulator` | Native Rust SPARCv8 Linux user-mode CLI emulator (`sparc-emulator/`). |
-| `.#web` / `.#web-wasm` | Static browser app bundling `t.elf` and the WebAssembly emulator. |
+| `.#site` / `.#web-wasm` | Static browser app bundling `t.elf` and the WebAssembly emulator. |
 | `legacyPackages.<system>.t-sparc-sunos` | Prebuilt 1993 SunOS `st`, NetBSD VM image, and `.run` helper to evaluate T forms in a Nix derivation. |
 | `legacyPackages.<system>.t-sparc-linux` | SPARC Linux build stages plus `.run` helper to evaluate T forms in a Nix derivation. |
 

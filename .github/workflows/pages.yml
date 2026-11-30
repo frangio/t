@@ -1,4 +1,4 @@
-# Builds the `web` output and publishes it to GitHub Pages.
+# Builds the `site` output and publishes it to GitHub Pages.
 name: Pages
 
 on:
@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v32
-      - run: nix build .#web
+      - run: nix build .#site
       - uses: actions/upload-pages-artifact@v5
         with:
           path: result

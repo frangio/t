@@ -107,7 +107,7 @@
             '';
           };
 
-          web = pkgs.runCommand "t-web-3.1" { } ''
+          site = pkgs.runCommand "t-site-3.1" { } ''
             mkdir $out
             install -m644 -t $out ${web-wasm}/* ${t-elf}/t.elf
             install -m644 ${./sparc-emulator/web/index.html} $out/index.html
@@ -116,7 +116,7 @@
         in
         {
           packages = {
-            inherit t-system t-new t-image t-elf t sparc-emulator web-wasm web;
+            inherit t-system t-new t-image t-elf t sparc-emulator web-wasm site;
             default = t;
           };
 
