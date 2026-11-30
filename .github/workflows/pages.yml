@@ -43,7 +43,7 @@ jobs:
         run: |
           ci_public_key="$(printf '%s' "$NIX_CACHE_SIGNING_KEY" | nix key convert-secret-to-public)"
           sudo tee -a /etc/nix/nix.conf > /dev/null <<END
-          extra-substituters = s3://nix?endpoint=$R2_ENDPOINT&region=auto
+          extra-substituters = s3://nix?endpoint=https://$R2_ENDPOINT&region=auto
           extra-trusted-public-keys = t-nix-cache-1:bNU31YYsxfRJNG6+ZYuyMIUeNAlRd97WhibnapVfENQ= $ci_public_key
           fallback = true
           END
@@ -78,7 +78,7 @@ jobs:
           echo "uploading up to ${#paths[@]} paths"
           (( ${#paths[@]} )) || exit 0
           # The key reaches nix through a pipe, never a file.
-          nix copy --to "s3://nix?endpoint=$R2_ENDPOINT&region=auto&compression=zstd&secret-key="<(printf '%s\n' "$NIX_CACHE_SIGNING_KEY") \
+          nix copy --to "s3://nix?endpoint=https://$R2_ENDPOINT&region=auto&compression=zstd&secret-key="<(printf '%s\n' "$NIX_CACHE_SIGNING_KEY") \
             "${paths[@]}"
       # Steps after this one, such as GitHub's action, run with sudo, so the
       # daemon loses the R2 keys first.
