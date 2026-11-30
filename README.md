@@ -6,7 +6,7 @@ This repository builds T 3.1 and Orbit from the 1993 sources into `t.elf`, a sta
 
 ## Running T
 
-The build is packaged as a Nix flake for `x86_64-linux`.
+The build is packaged as a Nix flake for `x86_64-linux` and `aarch64-linux`.
 
 Start an interactive T 3.1 REPL under `qemu-sparc`:
 
@@ -123,5 +123,5 @@ nix develop
 | `.#t-image` | Full heap snapshot (`t-aout.o`) produced by loading Orbit into `new.elf`. |
 | `.#emulator` | Native Rust SPARCv8 Linux user-mode CLI emulator (`emulator/`). |
 | `.#web` / `.#web-wasm` | Static browser app bundling `t.elf`, the WebAssembly emulator, and `xterm.js`. |
-| `legacyPackages.x86_64-linux.t-sparc-sunos` | Prebuilt 1993 SunOS `st`, NetBSD VM image, and `.run` helper to evaluate T forms in a Nix derivation. |
-| `legacyPackages.x86_64-linux.t-sparc-linux` | SPARC Linux build stages plus `.run` helper to evaluate T forms under `qemu-sparc` in a Nix derivation. |
+| `legacyPackages.<system>.t-sparc-sunos` | Prebuilt 1993 SunOS `st`, NetBSD VM image, and `.run` helper to evaluate T forms in a Nix derivation. |
+| `legacyPackages.<system>.t-sparc-linux` | SPARC Linux build stages plus `.run` helper to evaluate T forms under `qemu-sparc` in a Nix derivation. |
