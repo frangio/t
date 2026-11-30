@@ -33,6 +33,37 @@ function write(bytes) {
   if (atBottom) screen.scrollTop = screen.scrollHeight;
 }
 
+// The help popup shows while a mouse rests over it, closing shortly after the
+// mouse leaves so that it can travel to the popup, and a click or tap pins it
+// open or closes it.
+const help = document.getElementById("help");
+const helpButton = help.querySelector("button");
+let hoverTimer;
+const hoverLater = (hover, ms) => {
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(() => showHelp(help.classList.contains("open"), hover), ms);
+};
+function showHelp(open, hover = open) {
+  help.classList.toggle("open", open);
+  help.classList.toggle("hover", hover);
+  helpButton.setAttribute("aria-expanded", open || hover);
+}
+help.onpointerenter = (event) => {
+  if (event.pointerType === "mouse") hoverLater(true, help.classList.contains("hover") ? 0 : 150);
+};
+help.onpointerleave = (event) => {
+  if (event.pointerType === "mouse") hoverLater(false, 300);
+};
+helpButton.onclick = () => showHelp(!help.classList.contains("open"));
+// Clicks in the popup stay out of the screen, which would focus the input.
+help.onclick = (event) => event.stopPropagation();
+document.addEventListener("click", (event) => {
+  if (!help.contains(event.target)) showHelp(false);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") showHelp(false);
+});
+
 const load = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
 await init();
 const session = new Session(await load("t.elf"));
@@ -42,13 +73,27 @@ for (const key of storedPaths()) {
   session.add_file(path, Uint8Array.fromBase64(storage.getItem(key)), mtime);
 }
 
+// An evaluation that runs for 5 seconds asks whether to stop it, and asks
+// again after twice as long each time the user keeps waiting.
+const ask = document.getElementById("ask");
+let started;
+let askAfter;
+
 let state;
 let alarm;
 function run() {
   clearTimeout(alarm);
+  // Timing starts once T has waited for input, so starting T up never asks.
+  if (state === "input") [started, askAfter] = [performance.now(), 5000];
   state = session.run(5_000_000);
   write(session.take_output());
   save(session.take_changes());
+  if (state !== "running") ask.hidden = true;
+  else if (ask.hidden && performance.now() - started >= askAfter) {
+    document.getElementById("ask-time").textContent = Math.round((performance.now() - started) / 1000);
+    ask.hidden = false;
+    screen.scrollTop = screen.scrollHeight;
+  }
   if (state === "running") setTimeout(run);
   else if (state === "input") {
     // A timer that expires while T waits for input interrupts the wait.
@@ -119,9 +164,13 @@ document.onkeydown = (event) => {
   else return;
   event.preventDefault();
 };
-document.getElementById("interrupt").onclick = (event) => {
-  event.preventDefault();
+document.getElementById("stop").onclick = () => {
   interrupt("\x03");
+  input.focus();
+};
+document.getElementById("continue").onclick = () => {
+  ask.hidden = true;
+  askAfter = 2 * (performance.now() - started);
   input.focus();
 };
 
