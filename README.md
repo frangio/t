@@ -2,19 +2,25 @@
 
 **T** is a dialect of Scheme developed at Yale University in the 1980s, known for its object-oriented operations, first-class lexical environments (*locales*), and **Orbit**, an early CPS-based optimizing native-code compiler. Its final release, T 3.1 from February 1993, targeted Unix workstations of that era such as SunOS 4 on SPARC, VAX, 68k, and MIPS.
 
-This repository builds T 3.1 and Orbit from the 1993 sources into `t.elf`, a standalone 32-bit SPARCv8 Linux executable, and pairs it with a SPARCv8 Linux user-mode emulator written in Rust so T can run natively on the command line, under `qemu-sparc`, or in the browser via WebAssembly.
+This repository builds T 3.1 and Orbit from the 1993 sources into `t.elf`, a standalone 32-bit SPARCv8 Linux executable, and pairs it with a SPARCv8 Linux user-mode emulator written in Rust so T can run from the command line on Linux and macOS, or in the browser via WebAssembly.
 
 ## Running T
 
-The build is packaged as a Nix flake for `x86_64-linux`, `aarch64-linux`, and `aarch64-darwin`.
+The Nix flake supports Linux (`x86_64-linux`, `aarch64-linux`) and Apple Silicon macOS (`aarch64-darwin`).
 
-Start an interactive T 3.1 REPL (`qemu-sparc` on Linux, or the Rust `emulator` on macOS):
+Start an interactive T 3.1 REPL directly from GitHub:
+
+```sh
+nix run github:frangio/t
+```
+
+Or from a local checkout (replace `.` with `github:frangio/t` in any command below to run without cloning):
 
 ```sh
 nix run
 ```
 
-Run `t.elf` directly with this repository's Rust SPARCv8 emulator:
+On Linux, the default package runs `t.elf` under `qemu-sparc`; on macOS, where QEMU has no Linux user-mode emulation, it uses this repository's Rust SPARCv8 `emulator`. On Linux, you can also run `t.elf` through the Rust emulator directly:
 
 ```sh
 nix build .#t-elf
@@ -59,7 +65,7 @@ The repository is organized into three parts:
 
 - **`t-sparc-sunos/`** — Runs Yale's prebuilt 1993 SunOS `st` binary inside a NetBSD 11.1 SPARC VM (`qemu-system-sparc`) via NetBSD's `COMPAT_SUNOS` emulation. Because T executes dynamically compiled code in heap memory allocated with SunOS `break(2)`, the VM loads a small kernel module (`netbsd/sunos_brk`) that marks `break(2)` pages executable. This VM is only used during the build; the finished `t.elf` retains no dependency on NetBSD or `st`.
 - **`t-sparc-linux/`** — Strips precompiled objects from the 1993 archive, patches the `.t` sources for Linux, compiles them using `t-sparc-sunos`, and cross-links the resulting T heap snapshot with a minimal SPARCv8 Linux C runtime into `t.elf`.
-- **`emulator/`** — A SPARCv8 Linux user-mode emulator in Rust implementing the integer CPU, IEEE 754 FPU, register-window traps, signals, and Linux syscalls needed by `t.elf`. It runs either as a native CLI binary or compiled to WebAssembly (`emulator/web/`) with an in-memory filesystem and cooked TTY wired up to `xterm.js`.
+- **`emulator/`** — A SPARCv8 Linux user-mode emulator in Rust implementing the integer CPU, IEEE 754 FPU, register-window traps, signals, and Linux syscalls needed by `t.elf`. It runs either as a native CLI binary (also used on macOS to bootstrap and run `t.elf` in place of Linux-only `qemu-sparc`) or compiled to WebAssembly (`emulator/web/`) with an in-memory filesystem and cooked TTY wired up to `xterm.js`.
 
 ```text
 t3.1-cag.tar (Feb 1993)
@@ -71,7 +77,7 @@ t3.1-cag.tar (Feb 1993)
                                                                │ (+ Linux C shim)
                                                                ▼
                                                             new.elf
-                                                               │ (load Orbit & snapshot locales)
+                                                               │ (qemu-sparc / emulator: load Orbit & snapshot locales)
                                                                ▼
                                                             t-aout.o
                                                                │ (+ Linux C shim)
@@ -102,7 +108,7 @@ The C and assembly shim in `t-sparc-linux/runtime/` supplies those primitives, p
 
 ## Development and Flake Outputs
 
-Run the end-to-end REPL test suite (`tools/test-repl.sh`):
+Run the end-to-end REPL test suite (`tools/test-repl.sh`), testing both `qemu-sparc` and `emulator` on Linux and `emulator` on macOS:
 
 ```sh
 nix flake check
