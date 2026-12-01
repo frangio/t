@@ -1,6 +1,6 @@
 # T 3.1
 
-**T** is a dialect of Scheme developed at Yale in the early 1980s by Jonathan Rees and colleagues, built to show that a lexically scoped Lisp could compile to fast native code on 32-bit machines. Its optimizing compiler, **Orbit**, used continuation-passing style (CPS) as its intermediate representation to generate code competitive with C. T's final release, T 3.1 from February 1993, targeted Unix workstations of that era such as SunOS 4 on SPARC, VAX, 68k, and MIPS. For more background, see Olin Shivers's [*History of T*](https://www.paulgraham.com/thist.html).
+T is a dialect of Scheme developed at Yale in the early 1980s by Jonathan Rees and colleagues, built to show that a lexically scoped Lisp could compile to fast native code on 32-bit machines. Its optimizing compiler, Orbit, used continuation-passing style (CPS) as its intermediate representation to generate code competitive with C. T's final release, T 3.1 from February 1993, targeted Unix workstations of that era such as SunOS 4 on SPARC, VAX, 68k, and MIPS. For more background, see Olin Shivers's [*History of T*](https://www.paulgraham.com/thist.html).
 
 This repository builds T 3.1 and Orbit from the 1993 sources into `t.elf`, a standalone 32-bit SPARCv8 Linux executable, and pairs it with a SPARCv8 Linux user-mode emulator written in Rust so T can run from the command line on Linux and macOS, or in the browser via WebAssembly.
 
