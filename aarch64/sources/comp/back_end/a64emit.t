@@ -66,38 +66,44 @@
 
 ;;; The machine number of register R as a source of a shifted register or
 ;;; logical instruction, where 31 is the zero register: SSP is copied to
-;;; AS-TEMP first.
+;;; SSP-TEMP first, leaving AS-TEMP free for constants and offsets.
 (define (src-register r)
   (cond ((eq? r ssp)
-	 (m-rri op/addi-x (rnum as-temp) 31 0 0)
-	 as-temp)
+	 (m-rri op/addi-x (rnum ssp-temp) 31 0 0)
+	 ssp-temp)
 	((fixnum? r) r)
 	(else (bug "not a register ~s" r))))
 
 (define-integrable (nsrc r) (rnum (src-register r)))
 
 (define (emit-move-register from to)
-  (cond ((eq? to ssp)
+  (cond ((or (eq? to zero) (eq? from to)))
+	((eq? to ssp)
 	 (m-rri op/addi-x 31 (nsrc from) 0 0))
 	((eq? from ssp)
 	 (m-rri op/addi-x (rnum to) 31 0 0))
-	((neq? from to)
+	(else
 	 (m-rrr op/orr-w (rnum to) 31 (rnum from)))))
 
 ;;; Load the 32-bit value whose halves are HI and LO into register R.
 (define (emit-load-halves hi lo r)
-  (let ((n (rnum r)))
-    (cond ((fx= hi 0)
-	   (asemit a64/movw (list op/movz-w n lo 0)))
-	  ((fx= hi #xffff)
-	   (asemit a64/movw (list op/movn-w n (fixnum-logand #xffff
-							    (fixnum-lognot lo))
-				  0)))
-	  ((fx= lo 0)
-	   (asemit a64/movw (list op/movz-w n hi 1)))
-	  (else
-	   (asemit a64/movw (list op/movz-w n lo 0))
-	   (asemit a64/movw (list op/movk-w n hi 1))))))
+  (cond ((eq? r zero))
+	((eq? r ssp)
+	 (emit-load-halves hi lo as-temp)
+	 (emit-move-register as-temp ssp))
+	(else
+	 (let ((n (rnum r)))
+	   (cond ((fx= hi 0)
+		  (asemit a64/movw (list op/movz-w n lo 0)))
+		 ((fx= hi #xffff)
+		  (asemit a64/movw (list op/movn-w n (fixnum-logand #xffff
+								   (fixnum-lognot lo))
+					 0)))
+		 ((fx= lo 0)
+		  (asemit a64/movw (list op/movz-w n hi 1)))
+		 (else
+		  (asemit a64/movw (list op/movz-w n lo 0))
+		  (asemit a64/movw (list op/movk-w n hi 1))))))))
 
 (define (emit-load-constant value r)
   (emit-load-halves (fixnum-logand #xffff (fixnum-ashr value 16))
@@ -106,15 +112,22 @@
 
 ;;; R2 + VALUE into D.
 (define (emit-add-immediate value r2 d)
-  (cond ((eq? r2 zero)
+  (cond ((eq? d zero))
+	((eq? r2 zero)
 	 (emit-load-constant value d))
 	((fx= value 0)
 	 (emit-move-register r2 d))
 	((or (eq? r2 ssp) (eq? d ssp))
-	 (let ((a (if (fx< value 0) (fx- 0 value) value)))
-	   (if (fx> a #xfff) (bug "SSP offset too big ~d" value))
-	   (m-rri (if (fx< value 0) op/subi-x op/addi-x)
-		  (rnum d) (rnum r2) a 0)))
+	 (let ((op (if (fx< value 0) op/subi-x op/addi-x))
+	       (a (if (fx< value 0) (fx- 0 value) value)))
+	   (cond ((fx<= a #xfff)
+		  (m-rri op (rnum d) (rnum r2) a 0))
+		 ((and (fx= (fixnum-logand a #xfff) 0) (fx<= a #xfff000))
+		  (m-rri op (rnum d) (rnum r2) (fixnum-ashr a 12) 1))
+		 (else
+		  (emit-load-constant value as-temp)
+		  (m-rrr op/add-w (rnum as-temp) (nsrc r2) (rnum as-temp))
+		  (emit-move-register as-temp d)))))
 	(else
 	 (let ((op (if (fx< value 0) op/subi-w op/addi-w))
 	       (a (if (fx< value 0) (fx- 0 value) value)))
@@ -128,9 +141,16 @@
 
 ;;; D = S2 + S1.
 (define-macro-instruction risc/add (s1 s2 d)
-  (cond ((label-literal? s1)
-	 (asemit a64/label-add (list 0 (rnum d) (nsrc s2) s1))
-	 (asemit a64/label-add (list 1 (rnum d) (nsrc s2) s1)))
+  (cond ((eq? d zero))
+	((label-literal? s1)
+	 (let ((n2 (cond ((eq? s2 zero)
+			  (emit-move-register zero ssp-temp)
+			  (rnum ssp-temp))
+			 (else (rnum s2))))
+	       (nd (if (eq? d ssp) (rnum as-temp) (rnum d))))
+	   (asemit a64/label-add (list 0 nd n2 s1))
+	   (asemit a64/label-add (list 1 nd n2 s1))
+	   (if (eq? d ssp) (emit-move-register as-temp ssp))))
 	((lit? s1)
 	 (emit-add-immediate (lit-value s1) s2 d))
 	((eq? s1 zero) (emit-move-register s2 d))
@@ -143,7 +163,8 @@
 
 ;;; D = S2 - S1.
 (define-macro-instruction risc/sub (s1 s2 d)
-  (cond ((lit? s1)
+  (cond ((eq? d zero))
+	((lit? s1)
 	 (emit-add-immediate (fx- 0 (lit-value s1)) s2 d))
 	((eq? s1 zero) (emit-move-register s2 d))
 	((eq? d ssp)
@@ -153,7 +174,11 @@
 	 (m-rrr op/sub-w (rnum d) (nsrc s2) (nsrc s1)))))
 
 (define (emit-logical op opi s1 s2 d)
-  (cond ((lit? s1)
+  (cond ((eq? d zero))
+	((eq? d ssp)
+	 (emit-logical op opi s1 s2 as-temp)
+	 (emit-move-register as-temp ssp))
+	((lit? s1)
 	 (let ((value (lit-value s1)))
 	   (cond ((fx= value 0)
 		  (if (fx= op op/and-w)
@@ -182,7 +207,11 @@
 
 ;;; D = S2 shifted by S1.
 (define (emit-shift kind s1 s2 d)
-  (cond ((eq? s2 zero) (emit-move-register zero d))
+  (cond ((eq? d zero))
+	((eq? d ssp)
+	 (emit-shift kind s1 s2 as-temp)
+	 (emit-move-register as-temp ssp))
+	((eq? s2 zero) (emit-move-register zero d))
 	((lit? s1)
 	 (let ((n (fixnum-logand (lit-value s1) 31))
 	       (nd (rnum d))
@@ -210,22 +239,27 @@
 ;;; (reg-offset base offset).
 (define (emit-memory op scale nt ro)
   (destructure (((#f base offset) ro))
-    (let ((nb (rnum base)))
-      (cond ((and (fx>= offset -256) (fx<= offset 255)
-		  (or (fx< offset 0)
-		      (fxn= 0 (fixnum-logand offset (fx- scale 1)))))
-	     (asemit a64/ldstu (list op nt nb offset)))
-	    ((and (fx>= offset 0)
-		  (fx= 0 (fixnum-logand offset (fx- scale 1)))
-		  (fx< (fx/ offset scale) 4096))
-	     (asemit a64/ldst (list op nt nb (fx/ offset scale))))
-	    (else
-	     (emit-load-constant offset as-temp)
-	     (asemit a64/ldstr (list op nt nb (rnum as-temp))))))))
+    (cond ((eq? base zero)
+	   (emit-load-constant offset as-temp)
+	   (asemit a64/ldst (list op nt (rnum as-temp) 0)))
+	  (else
+	   (let ((nb (rnum base)))
+	     (cond ((and (fx>= offset -256) (fx<= offset 255)
+			 (or (fx< offset 0)
+			     (fxn= 0 (fixnum-logand offset (fx- scale 1)))))
+		    (asemit a64/ldstu (list op nt nb offset)))
+		   ((and (fx>= offset 0)
+			 (fx= 0 (fixnum-logand offset (fx- scale 1)))
+			 (fx< (fx/ offset scale) 4096))
+		    (asemit a64/ldst (list op nt nb (fx/ offset scale))))
+		   (else
+		    (emit-load-constant offset as-temp)
+		    (asemit a64/ldstr (list op nt nb (rnum as-temp))))))))))
 
 (define-macro-instruction risc/load (size ro d)
   (receive (op scale)
 	   (xcase size
+	     ((x) (return op/ldr-x 8))
 	     ((l) (return op/ldr-w 4))
 	     ((uw) (return op/ldrh 2))
 	     ((sw) (return op/ldrsh-w 2))
@@ -240,10 +274,12 @@
 (define-macro-instruction risc/store (size r ro)
   (receive (op scale)
 	   (xcase size
+	     ((x) (return op/str-x 8))
 	     ((l) (return op/str-w 4))
 	     ((w) (return op/strh 2))
 	     ((b) (return op/strb 1)))
-    (emit-memory op scale (nsrc r) ro)))
+    (let ((nt (nsrc r)))
+      (emit-memory op scale nt ro))))
 
 ;;; Set the condition flags for REG1 - REG2 (CMP).
 (define (emit-cmp reg1 reg2)

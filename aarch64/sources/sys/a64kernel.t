@@ -152,6 +152,9 @@
     (load l (d@r nil-reg 2) nil-reg)
     (load l (d@nil slink/saved-ssp) a1)
     (jn= a1 zero %foreign)
+    (load l (d@r a4 (* 24 8)) crit-reg) ;crit-reg = x24
+    (load l (d@r a4 (* 25 8)) sp)       ;sp = x25
+    (move ($ header/true) t-reg)
     (jn= a2 ($ 2) %fault)                   ; is this a ^c?
     (mask ($ 1) crit-reg scratch)	; is this the second one?                
     (j= scratch  zero %set-interrupt-flag) ; if not, defer interrupt
@@ -167,7 +170,7 @@
     (load l (d@r p -2) extra)
     (add ($ 2) extra)
     (jr extra)
-    (noop)
+    (move ($ 1) nargs)
 
 ;;; Interrupts should be disabled here.
 %foreign
@@ -194,6 +197,7 @@
     (move zero a11)
     (move zero an)
     (move zero an+1)
+    (move zero extra-args)
     (move zero parassign-extra)
     (move zero extra)
     (load l  (d@r p (static signal-handler)) p)
@@ -217,6 +221,20 @@
     (store l link-reg (d@r sp 0))	;save ra of fault handler
     (load l (d@r a4 (* 31 8)) a1)	;ssp = sp
     (sll ($ 2) a2)			;signal number
+    (move zero a3)
+    (move zero a4)
+    (move zero a5)
+    (move zero a6)
+    (move zero a7)
+    (move zero a8)
+    (move zero a9)
+    (move zero a10)
+    (move zero a11)
+    (move zero an)
+    (move zero an+1)
+    (move zero extra-args)
+    (move zero parassign-extra)
+    (move zero extra)
     (load l  (d@r p (static signal-handler)) p)
     (load l (d@r p 2) p)
     (load l (d@r p -2) extra)
@@ -247,8 +265,8 @@
       ((print-type-string self)     "Machine")))
 
 (define (nan? x)
-  (or (fx= (isnan x) 1)
-      (fx= (isinf x) 1)))
+  (or (fxn= (isnan x) 0)
+      (fxn= (isinf x) 0)))
 
 (define-foreign isnan ("isnan" (in rep/double)) rep/integer)
 (define-foreign isinf ("isinf" (in rep/double)) rep/integer)
@@ -309,15 +327,13 @@
     (jr link-reg)
     (move ($ -1) nargs)))
 
-(define-foreign flushcache ("flush_icache" (in rep/pointer)
+(define-foreign flushcache ("flush_icache" (in rep/extend)
 					 (in rep/integer))
-  ignore)
+  rep/integer)
 
 (define (flush-code-from-icache code)
-  (let ((len (bytev-length code))
-	(addr (descriptor->fixnum (make-pointer code 0))))
-    (or (fx= (flushcache addr len) 0)
-	(gc-error-message "cache flush failed"))))
+  (or (fx= (flushcache code (bytev-length code)) 0)
+	(gc-error-message "cache flush failed")))
 
 (define (advise-garbage-collecting) nil)
 

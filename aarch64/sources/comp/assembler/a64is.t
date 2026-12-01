@@ -35,7 +35,9 @@
 (define (template1 bv i l h)
   (set-16 bv (fx+ i 2)
        (if h
-	   (fx- (address-of h) (fx+ i 10)) ;this template is at i+10
+	   (field-check "handler offset"
+			(fx- (address-of h) (fx+ i 10)) ;this template is at i+10
+			#x-8000 #x7fff)
 	   0))
   (set-16 bv i
        (get-template-annotation l)))
@@ -95,14 +97,16 @@
 ;;; are in x19-x25, which C preserves.
 
 ;;; BRANCH-TEMP, x26, holds the target of a LAP branch whose delay slot
-;;; instruction overwrites it (a64lap.t).
+;;; instruction overwrites it (a64lap.t). SSP-TEMP, x27, holds SSP when an
+;;; instruction reads it in a field where 31 is the zero register.
 (define as-temp -14)
 (define branch-temp -15)
+(define ssp-temp -16)
 
 (define (rnum r)
   (cond ((fx>= r 0) r)
 	(else
-	 (vref '#(nil 31 14 15 19 20 21 22 23 25 30 16 24 31 17 26) (- r)))))
+	 (vref '#(nil 31 14 15 19 20 21 22 23 25 30 16 24 31 17 26 27) (- r)))))
 
 (define *reg-names* (make-vector *real-registers*))
 (set (vref *reg-names* 0) "p")
@@ -118,7 +122,7 @@
 	 (vref *reg-names* r))
 	(else
 	 (vref '#("nil" "zero" "eargs" "extra" "scratch" "nil" "pex" "vector"
-			"t" "sp" "link" "ass" "crit" "ssp" "x17" "x26")
+			"t" "sp" "link" "ass" "crit" "ssp" "x17" "x26" "x27")
 	       (- r)))))
 
 (define (xname n)
@@ -151,6 +155,7 @@
 (define-constant op/eori-w #x5200)
 (define-constant op/sbfm-w #x1300)
 (define-constant op/ubfm-w #x5300)
+(define-constant op/sbfm-x #x9340)
 
 ;; Two sources: the low 16 bits' opcode.
 (define-constant op2/lslv #x2000)
@@ -165,6 +170,8 @@
 ;; Loads and stores, scaled unsigned offset.
 (define-constant op/ldr-w   #xB940)
 (define-constant op/str-w   #xB900)
+(define-constant op/ldr-x   #xF940)
+(define-constant op/str-x   #xF900)
 (define-constant op/ldrh    #x7940)
 (define-constant op/strh    #x7900)
 (define-constant op/ldrb    #x3940)
@@ -198,7 +205,9 @@
 		    (#x3100 . "adds") (#x5100 . "sub") (#x7100 . "subs")
 		    (#x9100 . "add.x") (#xD100 . "sub.x") (#x1200 . "and")
 		    (#x3200 . "orr") (#x5200 . "eor") (#x1300 . "sbfm")
-		    (#x5300 . "ubfm") (#xB940 . "ldr") (#xB900 . "str")
+		    (#x5300 . "ubfm") (#x9340 . "sbfm.x")
+		    (#xB940 . "ldr") (#xB900 . "str")
+		    (#xF940 . "ldr.x") (#xF900 . "str.x")
 		    (#x7940 . "ldrh") (#x7900 . "strh") (#x3940 . "ldrb")
 		    (#x3900 . "strb") (#x79C0 . "ldrsh") (#x39C0 . "ldrsb")
 		    (#xFD40 . "ldr.d") (#xFD00 . "str.d") (#x1280 . "movn")

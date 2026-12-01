@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -31,8 +32,9 @@
 
 #define MIN_HEAP_SIZE (512 * 1024)
 #define DEFAULT_HEAP_SIZE (16 * 1024 * 1024)
-#define LOW_BASE 0x10000000ul		/* where main maps T's memory */
+#define LOW_BASE 0x04000000ul		/* first address main tries for T's memory */
 #define LOW_LIMIT 0x40000000ul		/* T needs it below 1 GB */
+#define LOW_STEP 0x01000000ul
 #define STACK_SIZE (8 * 1024 * 1024)
 #define STRINGS_SIZE (1024 * 1024)
 
@@ -89,16 +91,29 @@ int main(int argc, char **argv)
 	if (heap_size < MIN_HEAP_SIZE)
 		heap_size = MIN_HEAP_SIZE;
 	heap_size &= ~63l;
-	total = STACK_SIZE + STRINGS_SIZE + 2 * heap_size;
-	if (LOW_BASE + total > LOW_LIMIT) {
+	if ((unsigned long)heap_size > (LOW_LIMIT - LOW_BASE - STACK_SIZE - STRINGS_SIZE) / 2) {
 		fprintf(stderr, "T: heaps of %ld bytes do not fit below 1 GB\n", heap_size);
 		exit(1);
 	}
+	total = STACK_SIZE + STRINGS_SIZE + 2 * heap_size;
 
-	/* Code goes in the heaps, which therefore need to be executable. */
-	low = mmap((void *)LOW_BASE, total, PROT_READ | PROT_WRITE | PROT_EXEC,
-		   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-	if (low == MAP_FAILED || low != (char *)LOW_BASE) {
+	/*
+	 * Code goes in the heaps, which therefore need to be executable.
+	 * Linux/arm64 randomizes brk across 1 GB, so step past it if needed.
+	 */
+	low = MAP_FAILED;
+	for (unsigned long addr = LOW_BASE; addr + (unsigned long)total <= LOW_LIMIT;
+	     addr += LOW_STEP) {
+		void *p = mmap((void *)addr, total, PROT_READ | PROT_WRITE | PROT_EXEC,
+			       MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+		if (p == (void *)addr) {
+			low = p;
+			break;
+		}
+		if (p != MAP_FAILED)
+			munmap(p, total);
+	}
+	if (low == MAP_FAILED) {
 		fprintf(stderr, "T could not allocate two heaps of %ld bytes.\n", heap_size);
 		exit(1);
 	}
@@ -163,26 +178,30 @@ int loadhelp(const char *obj, const char *reloc, const char *tmp, const char *li
 	return 1;
 }
 
-/* Floating point, as Yale's float.c, with T's 32-bit integers. */
+/*
+ * Floating point, as Yale's float.c, with T's 32-bit integers. T's heap
+ * flonums are only 4-byte aligned.
+ */
+typedef double __attribute__((aligned(4))) t_double;
 
-void fladd(double *z, double *x, double *y) { *z = *x + *y; }
-void flsubtract(double *z, double *x, double *y) { *z = *x - *y; }
-void flmultiply(double *z, double *x, double *y) { *z = *x * *y; }
-void fldivide(double *z, double *x, double *y) { *z = *x / *y; }
+void fladd(t_double *z, const t_double *x, const t_double *y) { *z = *x + *y; }
+void flsubtract(t_double *z, const t_double *x, const t_double *y) { *z = *x - *y; }
+void flmultiply(t_double *z, const t_double *x, const t_double *y) { *z = *x * *y; }
+void fldivide(t_double *z, const t_double *x, const t_double *y) { *z = *x / *y; }
 int flless(double x, double y) { return x < y; }
 int flequal(double x, double y) { return x == y; }
 int flgreater(double x, double y) { return x > y; }
 int fix(double x) { return (int)x; }
-void t_flote(int x, double *result) { *result = x; }
-int t_isnan(double x) { return isnan(x); }
-int t_isinf(double x) { return isinf(x); }
+void t_flote(int x, t_double *result) { *result = x; }
+int t_isnan(double x) { return isnan(x) != 0; }
+int t_isinf(double x) { return isinf(x) != 0; }
 
-#define MATH(name) void c_##name(double *x, double *result) { *result = name(*x); }
+#define MATH(name) void c_##name(const t_double *x, t_double *result) { *result = name(*x); }
 MATH(sin) MATH(cos) MATH(tan) MATH(asin) MATH(acos) MATH(atan) MATH(exp) MATH(log) MATH(sqrt)
 
-void hack_sprintf(char *a, char *b, double *c)
+void hack_sprintf(char *a, const char *b, const t_double *c)
 {
-	sprintf(a, b, *c);
+	sprintf(a, b, (double)*c);
 }
 
 /* User time in units of 8196 microseconds, as float.c's usertime. */
@@ -228,6 +247,33 @@ int t_stat(const char *path, char *block)
 	memcpy(block + 20, &size, sizeof size);
 	memcpy(block + 32, &mtime, sizeof mtime);
 	return 0;
+}
+
+/*
+ * ioctl(2). T declares the request as rep/extend, so it passes the address
+ * of its SunOS/SPARC FIONREAD constant (written as two 16-bit halves,
+ * 0x4004 and 0x667f, in unix_sparc.t) instead of the value.
+ */
+int t_ioctl(int fd, const uint16_t *request, void *arg)
+{
+	unsigned long req = ((uint32_t)request[0] << 16) | request[1];
+
+	if (req == 0x4004667fu)
+		req = FIONREAD;
+	return ioctl(fd, req, arg);
+}
+
+/*
+ * getwd(3): the current directory into buf, which holds MAXPATHLEN (1024)
+ * bytes. On failure buf gets a message and the result is NULL.
+ */
+char *getwd(char *buf)
+{
+	if (getcwd(buf, 1024) == NULL) {
+		snprintf(buf, 1024, "getwd: %s", strerror(errno));
+		return NULL;
+	}
+	return buf;
 }
 
 /* Interval timers, with struct itimerval as four 32-bit words. */

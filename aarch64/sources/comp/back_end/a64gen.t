@@ -25,10 +25,6 @@
 
 ;;; Code generation, from mipsgen.t.
 
-(define (hacked-get-register node)
-  (cond ((reg-node an) => kill))
-  AN)
-
 ;;; GENERATE-HANDLER The situation is that the object is in A1 and its template 
 ;;; is in TP.  The  operation is in P.  We must use only the register AN.                                 
 
@@ -224,9 +220,6 @@
 
 (define (generate-foreign-call node)
   (destructure (((#f foreign rep-list value-rep . args) (call-args node)))
-    (emit risc/store 'l sp (reg-offset nil-reg slink/saved-sp))
-    (emit risc/store 'l ssp (reg-offset nil-reg slink/saved-ssp))
-    (emit risc/store 'l crit-reg (reg-offset nil-reg slink/saved-crit))
     ;; The reps come last argument first.
     (let* ((rep-list (reverse (map cadr (leaf-value rep-list))))
 	   (replen (length rep-list))
@@ -234,17 +227,25 @@
       (if (fx> replen (fx+ *argument-registers* 8))
 	  (bug "Can't have more than ~d arguments in foreign call"
 	       (fx+ *argument-registers* 8)))
+      ;; Allocate the C stack frame and save link-reg before setting
+      ;; saved-ssp, so a signal frame pushed below SP never overwrites
+      ;; [saved-ssp - 8].
+      (emit risc/store 'l sp (reg-offset nil-reg slink/saved-sp))
+      (emit risc/store 'l crit-reg (reg-offset nil-reg slink/saved-crit))
       (emit risc/sub (machine-num bump-bytes) ssp ssp)
       (emit risc/store 'l link-reg (reg-offset ssp (fx- bump-bytes 8)))
+      (emit risc/add (machine-num bump-bytes) ssp as-temp)
+      (emit risc/store 'l as-temp (reg-offset nil-reg slink/saved-ssp))
       (cond ((every? (lambda (x) (neq? x 'rep/double)) rep-list)
-	     ;; Arguments past the eighth go on the stack, first.
+	     ;; Arguments past the eighth go on the stack, first, as 64-bit
+	     ;; slots so C sees clean upper bits for pointers and longs.
 	     (do ((reps (nthcdr rep-list (min replen 8)) (cdr reps))
 		  (i 0 (fx+ i 8))
 		  (in 9 (fx+ in 1)))
 		 ((null? reps))
 	       (foreign-arg-in in (lambda (from)
 				    (pointer->rep from AN (car reps))))
-	       (emit risc/store 'l AN (reg-offset ssp i)))
+	       (emit risc/store 'x AN (reg-offset ssp i)))
 	     ;; The C function's address, through P, before P is overwritten.
 	     (load-foreign-address node foreign)
 	     (do ((reps rep-list (cdr reps))
@@ -267,23 +268,31 @@
 	  ((fx> i an+1))
 	(generate-move zero i))
       (emit risc/load 'l (reg-offset ssp (fx- bump-bytes 8)) link-reg)
-      (emit risc/add (machine-num bump-bytes) ssp ssp))
-    (case (leaf-value value-rep)
-      ((rep/undefined ignore)
-       (generate-move zero a1)
-       (generate-move zero p))
-      ((rep/double)
-       (generate-move zero p)
-       (generate-move zero a1)
-       (generate-move (machine-num header/double-float) AN)
-       (generate-move (machine-num 8) scratch)
-       (generate-slink-call slink/make-extend)
-       (asemit a64/ldstu (list op/str-d 0 (rnum AN) double/low-offset))
-       (generate-move AN A1))                         ; return consed flonum
-      (else
-       (rep->pointer P A1  (leaf-value value-rep))
-       (generate-move zero p))))
-    (emit risc/store 'l zero (reg-offset nil-reg slink/saved-ssp)))
+      (case (leaf-value value-rep)
+	((rep/undefined ignore)
+	 (generate-move zero a1)
+	 (generate-move zero p)
+	 (emit risc/store 'l zero (reg-offset nil-reg slink/saved-ssp))
+	 (emit risc/add (machine-num bump-bytes) ssp ssp))
+	((rep/double)
+	 ;; Save d0 on the C stack across slink/make-extend, which may GC,
+	 ;; and leave foreign mode before calling back into T.
+	 (asemit a64/ldst (list op/str-d 0 (rnum ssp) 0))
+	 (generate-move zero p)
+	 (generate-move zero a1)
+	 (emit risc/store 'l zero (reg-offset nil-reg slink/saved-ssp))
+	 (generate-move (machine-num header/double-float) AN)
+	 (generate-move (machine-num 8) scratch)
+	 (generate-slink-call slink/make-extend)
+	 (asemit a64/ldst (list op/ldr-d 0 (rnum ssp) 0))
+	 (asemit a64/ldstu (list op/str-d 0 (rnum AN) double/low-offset))
+	 (generate-move AN A1)
+	 (emit risc/add (machine-num bump-bytes) ssp ssp))
+	(else
+	 (rep->pointer P A1 (leaf-value value-rep))
+	 (generate-move zero p)
+	 (emit risc/store 'l zero (reg-offset nil-reg slink/saved-ssp))
+	 (emit risc/add (machine-num bump-bytes) ssp ssp))))))
 
 ;;; Load the address of the C function that FOREIGN names into AN.
 (define (load-foreign-address node foreign)
@@ -316,7 +325,7 @@
     ((rep/char)
      (emit risc/srl (machine-num 8) from to))
     (else
-     (emit risc/sra (machine-num 2) from to))))
+     (asemit a64/bitfield (list op/sbfm-x (rnum to) (nsrc from) 2 31)))))
 
 (define (rep->pointer from to rep)
   (case rep

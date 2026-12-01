@@ -20,7 +20,7 @@ gzip -dc "$sparc_tar" | tar -xOf - expand.c > "$work/expand.c"
 # T calls these C functions with its Linux/SPARC view of their arguments;
 # glue.c's t_ versions translate.
 redefine=
-for f in getitimer setitimer isinf isnan open rt_sigaction rt_sigprocmask stat flote; do
+for f in getitimer setitimer ioctl isinf isnan open rt_sigaction rt_sigprocmask stat flote; do
   redefine="$redefine --redefine-sym $f=t_$f"
 done
 "${OBJCOPY:-${CC%gcc}objcopy}" $redefine "$image" "$work/image.o"
